@@ -1,0 +1,974 @@
+import { useMemo, useRef, useState } from 'react'
+import * as XLSX from 'xlsx'
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileSpreadsheet,
+  Link2,
+  Search,
+  Trash2,
+  X
+} from 'lucide-react'
+import type {
+  AcademicData,
+  AddDropAlias,
+  AddDropRecord,
+  DbStudent
+} from '@shared/types/phase2'
+import { errorMessage } from '../lib/errors'
+
+interface Props {
+  academic: AcademicData
+  students: DbStudent[]
+  addDrop: AddDropRecord[]
+  aliases: AddDropAlias[]
+  onRefresh: () => void
+}
+
+type SubTab = 'master' | 'adddrop' | 'records'
+
+const inputClass =
+  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-900'
+
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+function findKey(row: Record<string, unknown>, names: string[]): string | null {
+  const keys = Object.keys(row)
+  for (const name of names) {
+    const match = keys.find((key) => normalizeKey(key) === normalizeKey(name))
+    if (match) return match
+  }
+  return null
+}
+
+function cell(row: Record<string, unknown>, key: string | null): string {
+  if (!key) return ''
+  const value = row[key]
+  return value == null ? '' : String(value).trim()
+}
+
+export default function StudentsTab({
+  academic,
+  students,
+  addDrop,
+  aliases,
+  onRefresh
+}: Props): React.JSX.Element {
+  const [tab, setTab] = useState<SubTab>('master')
+
+  const tabs: Array<{ id: SubTab; label: string }> = [
+    { id: 'master', label: 'Master Import' },
+    { id: 'adddrop', label: 'Add / Drop' },
+    { id: 'records', label: 'Records' }
+  ]
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-slate-900">Students &amp; Add/Drop</h1>
+          <p className="text-sm text-slate-600">Master roster, add/drop records and aliases.</p>
+        </div>
+        <div className="flex rounded-lg border border-slate-200 bg-white p-1">
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                tab === item.id
+                  ? 'bg-blue-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {tab === 'master' && (
+        <MasterImport academic={academic} students={students} onRefresh={onRefresh} />
+      )}
+      {tab === 'adddrop' && (
+        <AddDropImport academic={academic} addDrop={addDrop} aliases={aliases} onRefresh={onRefresh} />
+      )}
+      {tab === 'records' && (
+        <Records academic={academic} students={students} addDrop={addDrop} onRefresh={onRefresh} />
+      )}
+    </div>
+  )
+}
+
+interface MasterRow {
+  serial: string
+  regNo: string
+  name: string
+}
+
+function MasterImport({
+  academic,
+  students,
+  onRefresh
+}: {
+  academic: AcademicData
+  students: DbStudent[]
+  onRefresh: () => void
+}): React.JSX.Element {
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [fileName, setFileName] = useState('')
+  const [rows, setRows] = useState<MasterRow[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [batchId, setBatchId] = useState('')
+  const [programId, setProgramId] = useState('')
+  const [sectionId, setSectionId] = useState('')
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [from, setFrom] = useState('1')
+  const [to, setTo] = useState('50')
+  const [hideImported, setHideImported] = useState(false)
+  const [query, setQuery] = useState('')
+  const [result, setResult] = useState<string | null>(null)
+
+  const imported = useMemo(
+    () => new Set(students.map((student) => student.regNo.toLowerCase())),
+    [students]
+  )
+
+  const batch = academic.batches.find((item) => item.id === batchId) ?? null
+  const programs = useMemo(
+    () => academic.programs.filter((program) => program.batchId === batchId),
+    [academic.programs, batchId]
+  )
+  const sections = useMemo(
+    () => academic.sections.filter((section) => section.programId === programId),
+    [academic.sections, programId]
+  )
+
+  const filtered = useMemo(() => {
+    return rows
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) => {
+        if (batch && !row.regNo.toLowerCase().startsWith(batch.batchCode.toLowerCase())) {
+          return false
+        }
+        if (hideImported && imported.has(row.regNo.toLowerCase())) return false
+        if (query.trim()) {
+          const q = query.trim().toLowerCase()
+          if (!row.regNo.toLowerCase().includes(q) && !row.name.toLowerCase().includes(q)) {
+            return false
+          }
+        }
+        return true
+      })
+  }, [rows, batch, hideImported, imported, query])
+
+  async function parseFile(file: File): Promise<void> {
+    setError(null)
+    setResult(null)
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' })
+      const sheetName = workbook.SheetNames[0]
+      if (!sheetName) throw new Error('The Excel file has no sheets.')
+      const sheet = workbook.Sheets[sheetName]
+      const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+      if (raw.length === 0) throw new Error('The first sheet is empty.')
+      const regKey = findKey(raw[0], ['reg no', 'regno', 'registration no', 'registration', 'roll no', 'reg'])
+      const nameKey = findKey(raw[0], ['name', 'student name', 'student'])
+      const serialKey = findKey(raw[0], ['serial no', 'serial', 'sr no', 'sr'])
+      if (!regKey) throw new Error('REG NO column not found.')
+      if (!nameKey) throw new Error('Name column not found.')
+
+      const seen = new Set<string>()
+      const parsed: MasterRow[] = []
+      for (const entry of raw) {
+        const regNo = cell(entry, regKey)
+        if (!regNo) continue
+        const key = regNo.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        parsed.push({ serial: cell(entry, serialKey), regNo, name: cell(entry, nameKey) })
+      }
+      if (parsed.length === 0) throw new Error('No student rows found.')
+      setRows(parsed)
+      setFileName(file.name)
+      setSelected(new Set())
+      const firstBatch = academic.batches[0]
+      if (firstBatch) {
+        setBatchId(firstBatch.id)
+        const firstProgram = academic.programs.find((p) => p.batchId === firstBatch.id)
+        setProgramId(firstProgram?.id ?? '')
+        const firstSection = academic.sections.find((s) => s.programId === firstProgram?.id)
+        setSectionId(firstSection?.id ?? '')
+      }
+    } catch (err) {
+      setError(errorMessage(err))
+      setRows([])
+      setFileName('')
+    }
+  }
+
+  function toggle(index: number): void {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
+  }
+
+  function selectAllFiltered(): void {
+    setSelected(
+      new Set(
+        filtered
+          .filter(({ row }) => !imported.has(row.regNo.toLowerCase()))
+          .map(({ index }) => index)
+      )
+    )
+  }
+
+  function selectRange(): void {
+    const start = Math.max(1, Number(from) || 1)
+    const end = Math.max(start, Number(to) || start)
+    const next = new Set<number>()
+    filtered.forEach(({ row, index }, position) => {
+      const line = position + 1
+      if (line >= start && line <= end && !imported.has(row.regNo.toLowerCase())) next.add(index)
+    })
+    setSelected(next)
+  }
+
+  async function importSelected(): Promise<void> {
+    if (!batch || !programId || !sectionId) {
+      setError('Select batch, program and section.')
+      return
+    }
+    const payload = rows
+      .map((row, index) => ({ row, index }))
+      .filter(({ index }) => selected.has(index))
+      .map(({ row }) => ({ regNo: row.regNo, name: row.name }))
+    if (payload.length === 0) {
+      setError('Select at least one row.')
+      return
+    }
+    setError(null)
+    try {
+      const res = await window.phase2.students.import({
+        batchId,
+        programId,
+        sectionId,
+        rows: payload
+      })
+      setResult(`Imported ${res.imported}, skipped ${res.skipped}.`)
+      setSelected(new Set())
+      onRefresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) void parseFile(file)
+              e.target.value = ''
+            }}
+          />
+          <button
+            onClick={() => inputRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950"
+          >
+            <FileSpreadsheet size={16} /> Select Excel File
+          </button>
+          {fileName && (
+            <span className="inline-flex items-center gap-2 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+              {fileName}
+              <button onClick={() => { setRows([]); setFileName('') }} className="text-slate-500 hover:text-slate-800">
+                <X size={13} />
+              </button>
+            </span>
+          )}
+          <span className="text-xs text-slate-500">
+            {rows.length > 0 ? `${rows.length} rows parsed` : 'Serial no, REG NO, Name'}
+          </span>
+        </div>
+        {error && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" /> {error}
+          </div>
+        )}
+        {result && (
+          <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            <CheckCircle2 size={14} /> {result}
+          </div>
+        )}
+      </div>
+
+      {rows.length > 0 && (
+        <>
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-4">
+            <label className="text-xs font-medium text-slate-600">
+              Batch
+              <select
+                value={batchId}
+                onChange={(e) => {
+                  setBatchId(e.target.value)
+                  const firstProgram = academic.programs.find((p) => p.batchId === e.target.value)
+                  setProgramId(firstProgram?.id ?? '')
+                  const firstSection = academic.sections.find(
+                    (s) => s.programId === firstProgram?.id
+                  )
+                  setSectionId(firstSection?.id ?? '')
+                }}
+                className={`${inputClass} mt-1`}
+              >
+                <option value="">Select batch</option>
+                {academic.batches.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.batchCode} — {item.title || 'Batch'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-medium text-slate-600">
+              Program
+              <select
+                value={programId}
+                onChange={(e) => {
+                  setProgramId(e.target.value)
+                  const firstSection = academic.sections.find((s) => s.programId === e.target.value)
+                  setSectionId(firstSection?.id ?? '')
+                }}
+                className={`${inputClass} mt-1`}
+              >
+                <option value="">Select program</option>
+                {programs.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.programName} ({item.programCode})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-medium text-slate-600">
+              Section
+              <select
+                value={sectionId}
+                onChange={(e) => setSectionId(e.target.value)}
+                className={`${inputClass} mt-1`}
+              >
+                <option value="">Select section</option>
+                {sections.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.classLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex items-end">
+              <button
+                onClick={() => void importSelected()}
+                disabled={!sectionId || selected.size === 0}
+                className="w-full rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Import Selected ({selected.size})
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
+              <div className="relative min-w-[220px] flex-1">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search REG NO or name"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-sm outline-none focus:border-blue-900"
+                />
+              </div>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={hideImported}
+                  onChange={(e) => setHideImported(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300"
+                />
+                Hide Imported
+              </label>
+              <div className="flex items-center gap-1">
+                <input
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                  className="w-16 rounded-md border border-slate-300 px-2 py-1.5 text-xs outline-none focus:border-blue-900"
+                  placeholder="From"
+                />
+                <span className="text-xs text-slate-400">–</span>
+                <input
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  className="w-16 rounded-md border border-slate-300 px-2 py-1.5 text-xs outline-none focus:border-blue-900"
+                  placeholder="To"
+                />
+                <button
+                  onClick={selectRange}
+                  className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Select Range
+                </button>
+              </div>
+              <button
+                onClick={selectAllFiltered}
+                className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Select All
+              </button>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="max-h-[520px] overflow-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="w-10 px-3 py-2" />
+                    <th className="w-16 px-3 py-2">#</th>
+                    <th className="px-3 py-2">REG NO</th>
+                    <th className="px-3 py-2">Name</th>
+                    <th className="w-24 px-3 py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.slice(0, 800).map(({ row, index }, position) => {
+                    const isImported = imported.has(row.regNo.toLowerCase())
+                    return (
+                      <tr key={`${row.regNo}-${index}`} className="border-t border-slate-100">
+                        <td className="px-3 py-1.5">
+                          <input
+                            type="checkbox"
+                            disabled={isImported}
+                            checked={selected.has(index)}
+                            onChange={() => toggle(index)}
+                            className="h-3.5 w-3.5 rounded border-slate-300"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5 text-slate-500">{position + 1}</td>
+                        <td className="px-3 py-1.5 font-medium text-slate-900">{row.regNo}</td>
+                        <td className="px-3 py-1.5 text-slate-700">{row.name}</td>
+                        <td className="px-3 py-1.5">
+                          {isImported ? (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                              Imported
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Ready</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+              {filtered.length === 0 && (
+                <p className="px-4 py-8 text-center text-xs text-slate-500">No matching rows.</p>
+              )}
+              {filtered.length > 800 && (
+                <p className="px-4 py-2 text-center text-[11px] text-slate-500">
+                  Showing first 800 of {filtered.length} rows.
+                </p>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+interface AddDropRow {
+  regNo: string
+  studentName: string
+  courseCode: string
+  subjectName: string
+  targetClassLabel: string
+  actionType: 'ADD' | 'DROP'
+  isRepeat: boolean
+  sourceBatchHint: string
+}
+
+function AddDropImport({
+  academic,
+  addDrop,
+  aliases,
+  onRefresh
+}: {
+  academic: AcademicData
+  addDrop: AddDropRecord[]
+  aliases: AddDropAlias[]
+  onRefresh: () => void
+}): React.JSX.Element {
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [fileName, setFileName] = useState('')
+  const [rows, setRows] = useState<AddDropRow[]>([])
+  const [defaultAction, setDefaultAction] = useState<'ADD' | 'DROP'>('ADD')
+  const [error, setError] = useState<string | null>(null)
+  const [result, setResult] = useState<string | null>(null)
+  const [aliasLabel, setAliasLabel] = useState('')
+  const [aliasSectionId, setAliasSectionId] = useState('')
+
+  const unresolved = useMemo(() => {
+    const set = new Set<string>()
+    for (const record of addDrop) {
+      if (!record.mappedSectionId) set.add(record.targetClassLabel)
+    }
+    return [...set].sort((a, b) => a.localeCompare(b))
+  }, [addDrop])
+
+  async function parseFile(file: File): Promise<void> {
+    setError(null)
+    setResult(null)
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' })
+      const sheetName = workbook.SheetNames[0]
+      if (!sheetName) throw new Error('The Excel file has no sheets.')
+      const sheet = workbook.Sheets[sheetName]
+      const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+      if (raw.length === 0) throw new Error('The first sheet is empty.')
+      const regKey = findKey(raw[0], ['reg no', 'regno', 'registration no', 'registration', 'roll no', 'reg'])
+      const nameKey = findKey(raw[0], ['name', 'student name', 'student'])
+      const courseKey = findKey(raw[0], ['course code', 'coursecode', 'code', 'subject code'])
+      const subjectKey = findKey(raw[0], ['subject name', 'subject', 'course name'])
+      const classKey = findKey(raw[0], ['class name', 'class', 'section', 'target class'])
+      const statusKey = findKey(raw[0], ['status', 'type', 'action', 'add drop', 'adddrop'])
+      if (!regKey) throw new Error('REG NO column not found.')
+      if (!classKey) throw new Error('Class Name column not found.')
+
+      const parsed: AddDropRow[] = []
+      for (const entry of raw) {
+        const regNo = cell(entry, regKey)
+        const targetClassLabel = cell(entry, classKey)
+        if (!regNo || !targetClassLabel) continue
+        const statusValue = cell(entry, statusKey).toLowerCase()
+        const isDrop = statusValue.includes('drop')
+        const isRepeat = statusValue.includes('repeat')
+        const isAdd = statusValue.includes('add') || isRepeat
+        parsed.push({
+          regNo,
+          studentName: cell(entry, nameKey),
+          courseCode: cell(entry, courseKey),
+          subjectName: cell(entry, subjectKey),
+          targetClassLabel,
+          actionType: isDrop ? 'DROP' : isAdd ? 'ADD' : defaultAction,
+          isRepeat,
+          sourceBatchHint: regNo.split('-')[0] ?? ''
+        })
+      }
+      if (parsed.length === 0) throw new Error('No add/drop rows found.')
+      setRows(parsed)
+      setFileName(file.name)
+    } catch (err) {
+      setError(errorMessage(err))
+      setRows([])
+      setFileName('')
+    }
+  }
+
+  async function importRows(): Promise<void> {
+    if (rows.length === 0) return
+    setError(null)
+    try {
+      const res = await window.phase2.students.importAddDrop({ records: rows })
+      setResult(`Imported ${res.imported}, skipped ${res.skipped}.`)
+      setRows([])
+      setFileName('')
+      onRefresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  async function saveAlias(): Promise<void> {
+    if (!aliasLabel.trim() || !aliasSectionId) return
+    try {
+      await window.phase2.students.saveAlias({ alias: aliasLabel.trim(), sectionId: aliasSectionId })
+      setAliasLabel('')
+      setAliasSectionId('')
+      onRefresh()
+    } catch (err) {
+      window.alert(errorMessage(err))
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) void parseFile(file)
+              e.target.value = ''
+            }}
+          />
+          <button
+            onClick={() => inputRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950"
+          >
+            <FileSpreadsheet size={16} /> Select Excel File
+          </button>
+          {fileName && (
+            <span className="inline-flex items-center gap-2 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+              {fileName}
+              <button onClick={() => { setRows([]); setFileName('') }} className="text-slate-500 hover:text-slate-800">
+                <X size={13} />
+              </button>
+            </span>
+          )}
+          <label className="text-xs font-medium text-slate-600">
+            Default
+            <select
+              value={defaultAction}
+              onChange={(e) => setDefaultAction(e.target.value === 'DROP' ? 'DROP' : 'ADD')}
+              className="ml-2 rounded-md border border-slate-300 px-2 py-1.5 text-xs"
+            >
+              <option value="ADD">ADD</option>
+              <option value="DROP">DROP</option>
+            </select>
+          </label>
+          <span className="text-xs text-slate-500">
+            {rows.length > 0 ? `${rows.length} rows parsed` : 'REG NO, Name, Course, Class Name, Status'}
+          </span>
+          {rows.length > 0 && (
+            <button
+              onClick={() => void importRows()}
+              className="ml-auto rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950"
+            >
+              Import Records ({rows.length})
+            </button>
+          )}
+        </div>
+        {error && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" /> {error}
+          </div>
+        )}
+        {result && (
+          <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            <CheckCircle2 size={14} /> {result}
+          </div>
+        )}
+      </div>
+
+      {rows.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-4 py-3">
+            <h3 className="text-sm font-semibold text-slate-900">Import Preview</h3>
+          </div>
+          <div className="max-h-[360px] overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2">REG NO</th>
+                  <th className="px-3 py-2">Name</th>
+                  <th className="px-3 py-2">Course</th>
+                  <th className="px-3 py-2">Subject</th>
+                  <th className="px-3 py-2">Class Name</th>
+                  <th className="px-3 py-2">Action</th>
+                  <th className="px-3 py-2">Repeat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.slice(0, 200).map((row, index) => (
+                  <tr key={`${row.regNo}-${index}`} className="border-t border-slate-100">
+                    <td className="px-3 py-1.5 font-medium text-slate-900">{row.regNo}</td>
+                    <td className="px-3 py-1.5 text-slate-700">{row.studentName}</td>
+                    <td className="px-3 py-1.5 text-slate-700">{row.courseCode}</td>
+                    <td className="px-3 py-1.5 text-slate-700">{row.subjectName}</td>
+                    <td className="px-3 py-1.5 text-slate-700">{row.targetClassLabel}</td>
+                    <td className="px-3 py-1.5">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                          row.actionType === 'DROP'
+                            ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                            : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                        }`}
+                      >
+                        {row.actionType}
+                      </span>
+                    </td>
+                    <td className="px-3 py-1.5 text-slate-600">{row.isRepeat ? 'Yes' : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {rows.length > 200 && (
+              <p className="px-4 py-2 text-center text-[11px] text-slate-500">
+                Showing first 200 of {rows.length} rows.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
+            <Link2 size={15} className="text-blue-900" />
+            <h3 className="text-sm font-semibold text-slate-900">Class Aliases</h3>
+          </div>
+          <div className="space-y-3 p-4">
+            {unresolved.length === 0 && aliases.length === 0 && (
+              <p className="text-xs text-slate-500">All class names matched.</p>
+            )}
+            {unresolved.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-amber-700">
+                  Unexpected class names need mapping.
+                </p>
+                {unresolved.map((label) => (
+                  <div key={label} className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                    <span className="min-w-[140px] flex-1 text-xs font-semibold text-amber-800">{label}</span>
+                    <select
+                      value={aliasLabel === label ? aliasSectionId : ''}
+                      onChange={(e) => {
+                        setAliasLabel(label)
+                        setAliasSectionId(e.target.value)
+                      }}
+                      className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      <option value="">Select section</option>
+                      {academic.sections.map((section) => (
+                        <option key={section.id} value={section.id}>
+                          {section.classLabel}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={() => void saveAlias()}
+                      disabled={aliasLabel !== label || !aliasSectionId}
+                      className="rounded-md bg-blue-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-950 disabled:opacity-50"
+                    >
+                      Save Alias
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {aliases.length > 0 && (
+              <div className="space-y-1">
+                {aliases.map((alias) => (
+                  <div key={alias.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50">
+                    <span className="flex-1 text-xs text-slate-700">
+                      <span className="font-semibold">{alias.alias}</span> → {alias.classLabel}
+                    </span>
+                    <button
+                      onClick={async () => {
+                        try {
+                          await window.phase2.students.deleteAlias(alias.id)
+                          onRefresh()
+                        } catch (err) {
+                          window.alert(errorMessage(err))
+                        }
+                      }}
+                      className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-4 py-3">
+            <h3 className="text-sm font-semibold text-slate-900">Add/Drop Records</h3>
+          </div>
+          <div className="max-h-[360px] overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2">REG NO</th>
+                  <th className="px-3 py-2">Class</th>
+                  <th className="px-3 py-2">Action</th>
+                  <th className="px-3 py-2">Mapped</th>
+                  <th className="w-8 px-2 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {addDrop.map((record) => (
+                  <tr key={record.id} className="border-t border-slate-100">
+                    <td className="px-3 py-1.5 font-medium text-slate-900">{record.regNo}</td>
+                    <td className="px-3 py-1.5 text-slate-700">{record.targetClassLabel}</td>
+                    <td className="px-3 py-1.5">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                          record.actionType === 'DROP'
+                            ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                            : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                        }`}
+                      >
+                        {record.actionType}
+                      </span>
+                    </td>
+                    <td className="px-3 py-1.5">
+                      {record.mappedClassLabel ?? (
+                        <span className="text-amber-600">Unmapped</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <button
+                        onClick={async () => {
+                          try {
+                            await window.phase2.students.deleteAddDrop(record.id)
+                            onRefresh()
+                          } catch (err) {
+                            window.alert(errorMessage(err))
+                          }
+                        }}
+                        className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {addDrop.length === 0 && (
+              <p className="px-4 py-8 text-center text-xs text-slate-500">No add/drop records.</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Records({
+  academic,
+  students,
+  addDrop,
+  onRefresh
+}: {
+  academic: AcademicData
+  students: DbStudent[]
+  addDrop: AddDropRecord[]
+  onRefresh: () => void
+}): React.JSX.Element {
+  const [query, setQuery] = useState('')
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return students
+    return students.filter(
+      (student) =>
+        student.regNo.toLowerCase().includes(q) ||
+        student.name.toLowerCase().includes(q) ||
+        student.classLabel.toLowerCase().includes(q) ||
+        student.batchCode.toLowerCase().includes(q)
+    )
+  }, [students, query])
+
+  const classCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const student of students) {
+      map.set(student.classLabel, (map.get(student.classLabel) ?? 0) + 1)
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  }, [students])
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Students" value={students.length} />
+        <Stat label="Add/Drop" value={addDrop.length} />
+        <Stat label="Sections" value={academic.sections.length} />
+        <Stat label="Classes" value={classCounts.length} />
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3">
+          <h3 className="text-sm font-semibold text-slate-900">Student Records</h3>
+          <div className="relative ml-auto min-w-[240px]">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search records"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-sm outline-none focus:border-blue-900"
+            />
+          </div>
+        </div>
+        <div className="max-h-[560px] overflow-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-slate-50 text-slate-600">
+              <tr>
+                <th className="px-3 py-2">REG NO</th>
+                <th className="px-3 py-2">Name</th>
+                <th className="px-3 py-2">Batch</th>
+                <th className="px-3 py-2">Program</th>
+                <th className="px-3 py-2">Class</th>
+                <th className="w-8 px-2 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.slice(0, 800).map((student) => (
+                <tr key={student.id} className="border-t border-slate-100">
+                  <td className="px-3 py-1.5 font-medium text-slate-900">{student.regNo}</td>
+                  <td className="px-3 py-1.5 text-slate-700">{student.name}</td>
+                  <td className="px-3 py-1.5 text-slate-600">{student.batchCode}</td>
+                  <td className="px-3 py-1.5 text-slate-600">{student.programName}</td>
+                  <td className="px-3 py-1.5 text-slate-700">{student.classLabel}</td>
+                  <td className="px-2 py-1.5">
+                    <button
+                      onClick={async () => {
+                        if (!window.confirm(`Delete ${student.regNo}?`)) return
+                        try {
+                          await window.phase2.students.delete(student.id)
+                          onRefresh()
+                        } catch (err) {
+                          window.alert(errorMessage(err))
+                        }
+                      }}
+                      className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {filtered.length === 0 && (
+            <p className="px-4 py-10 text-center text-xs text-slate-500">No student records.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Stat({ label, value }: { label: string; value: number }): React.JSX.Element {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className="mt-0.5 text-xl font-semibold text-slate-900">{value}</p>
+    </div>
+  )
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+.env
+.env.*
+*.log
+.eslintcache
+.DS_Store
+Thumbs.db
+seating-plan-*.pdf

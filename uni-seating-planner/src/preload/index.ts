@@ -1,0 +1,107 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { electronAPI } from '@electron-toolkit/preload'
+import type { Room, RoomApi } from '../shared/types/room'
+import type { StudentParseResult } from '../shared/types/student'
+import type { Phase2Api } from '../shared/types/phase2'
+
+const roomApi: RoomApi = {
+  getAll: () => ipcRenderer.invoke('rooms:getAll'),
+  save: (room: Room) => ipcRenderer.invoke('rooms:save', room),
+  delete: (roomId: string) => ipcRenderer.invoke('rooms:delete', roomId),
+  exportJson: (roomIds?: string[]) => ipcRenderer.invoke('rooms:exportJson', roomIds),
+  importJson: () => ipcRenderer.invoke('rooms:importJson')
+}
+
+const studentApi = {
+  get: () => ipcRenderer.invoke('students:get') as Promise<StudentParseResult | null>,
+  save: (data: StudentParseResult) =>
+    ipcRenderer.invoke('students:save', data) as Promise<{ ok: boolean }>,
+  clear: () => ipcRenderer.invoke('students:clear') as Promise<{ ok: boolean }>
+}
+
+const planApi = {
+  exportPdf: (html: string, defaultName: string) =>
+    ipcRenderer.invoke('plan:exportPdf', html, defaultName) as Promise<{
+      ok: boolean
+      cancelled?: boolean
+      filePath?: string
+      error?: string
+    }>
+}
+
+const phase2: Phase2Api = {
+  academic: {
+    get: () => ipcRenderer.invoke('phase2:academic:get'),
+    saveBatch: (input) => ipcRenderer.invoke('phase2:academic:saveBatch', input),
+    deleteBatch: (id) => ipcRenderer.invoke('phase2:academic:deleteBatch', id),
+    saveProgram: (input) => ipcRenderer.invoke('phase2:academic:saveProgram', input),
+    deleteProgram: (id) => ipcRenderer.invoke('phase2:academic:deleteProgram', id),
+    saveSection: (input) => ipcRenderer.invoke('phase2:academic:saveSection', input),
+    deleteSection: (id) => ipcRenderer.invoke('phase2:academic:deleteSection', id),
+    saveSubject: (input) => ipcRenderer.invoke('phase2:academic:saveSubject', input),
+    deleteSubject: (id) => ipcRenderer.invoke('phase2:academic:deleteSubject', id)
+  },
+  students: {
+    list: () => ipcRenderer.invoke('phase2:students:list'),
+    import: (input) => ipcRenderer.invoke('phase2:students:import', input),
+    delete: (id) => ipcRenderer.invoke('phase2:students:delete', id),
+    listAddDrop: () => ipcRenderer.invoke('phase2:students:listAddDrop'),
+    importAddDrop: (input) => ipcRenderer.invoke('phase2:students:importAddDrop', input),
+    deleteAddDrop: (id) => ipcRenderer.invoke('phase2:students:deleteAddDrop', id),
+    listAliases: () => ipcRenderer.invoke('phase2:students:listAliases'),
+    saveAlias: (input) => ipcRenderer.invoke('phase2:students:saveAlias', input),
+    deleteAlias: (id) => ipcRenderer.invoke('phase2:students:deleteAlias', id)
+  },
+  rooms: {
+    getAll: () => ipcRenderer.invoke('rooms:getAll'),
+    save: (room) => ipcRenderer.invoke('rooms:save', room),
+    delete: (roomId) => ipcRenderer.invoke('rooms:delete', roomId),
+    exportJson: (roomIds) => ipcRenderer.invoke('rooms:exportJson', roomIds),
+    importJson: () => ipcRenderer.invoke('rooms:importJson')
+  },
+  sessions: {
+    list: () => ipcRenderer.invoke('phase2:sessions:list'),
+    create: (title) => ipcRenderer.invoke('phase2:sessions:create', title),
+    rename: (id, title) => ipcRenderer.invoke('phase2:sessions:rename', id, title),
+    delete: (id) => ipcRenderer.invoke('phase2:sessions:delete', id)
+  },
+  slots: {
+    list: (sessionId) => ipcRenderer.invoke('phase2:slots:list', sessionId),
+    save: (input) => ipcRenderer.invoke('phase2:slots:save', input),
+    delete: (id) => ipcRenderer.invoke('phase2:slots:delete', id),
+    generate: (slotId) => ipcRenderer.invoke('phase2:slots:generate', slotId),
+    getAllocation: (slotId) => ipcRenderer.invoke('phase2:slots:getAllocation', slotId),
+    getAllSessionAllocations: (sessionId) =>
+      ipcRenderer.invoke('phase2:slots:getAllSessionAllocations', sessionId)
+  },
+  search: {
+    query: (sessionId, query, slotId) =>
+      ipcRenderer.invoke('phase2:search:query', sessionId, query, slotId)
+  },
+  plan: {
+    exportPdf: (html, defaultName) => ipcRenderer.invoke('plan:exportPdf', html, defaultName)
+  }
+}
+
+if (process.contextIsolated) {
+  try {
+    contextBridge.exposeInMainWorld('electron', electronAPI)
+    contextBridge.exposeInMainWorld('roomApi', roomApi)
+    contextBridge.exposeInMainWorld('studentApi', studentApi)
+    contextBridge.exposeInMainWorld('planApi', planApi)
+    contextBridge.exposeInMainWorld('phase2', phase2)
+  } catch (error) {
+    console.error(error)
+  }
+} else {
+  // @ts-ignore (define in dts)
+  window.electron = electronAPI
+  // @ts-ignore (define in dts)
+  window.roomApi = roomApi
+  // @ts-ignore (define in dts)
+  window.studentApi = studentApi
+  // @ts-ignore (define in dts)
+  window.planApi = planApi
+  // @ts-ignore (define in dts)
+  window.phase2 = phase2
+}
