@@ -15,6 +15,7 @@ import type {
   AddDropRecord,
   DbStudent
 } from '@shared/types/phase2'
+import { resolveClassSection } from '@shared/utils/classMatch'
 import { errorMessage } from '../lib/errors'
 
 interface Props {
@@ -107,6 +108,34 @@ interface MasterRow {
   name: string
 }
 
+function parseMasterSheet(sheet: XLSX.WorkSheet): MasterRow[] {
+  const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+  if (raw.length === 0) return []
+  const regKey = findKey(raw[0], [
+    'reg no',
+    'regno',
+    'registration no',
+    'registration',
+    'roll no',
+    'reg'
+  ])
+  const nameKey = findKey(raw[0], ['name', 'student name', 'student'])
+  const serialKey = findKey(raw[0], ['serial no', 'serial', 'sr no', 'sr'])
+  if (!regKey || !nameKey) return []
+
+  const seen = new Set<string>()
+  const parsed: MasterRow[] = []
+  for (const entry of raw) {
+    const regNo = cell(entry, regKey)
+    if (!regNo) continue
+    const key = regNo.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    parsed.push({ serial: cell(entry, serialKey), regNo, name: cell(entry, nameKey) })
+  }
+  return parsed
+}
+
 function MasterImport({
   academic,
   students,
@@ -119,6 +148,10 @@ function MasterImport({
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [fileName, setFileName] = useState('')
   const [rows, setRows] = useState<MasterRow[]>([])
+  const [sheetNames, setSheetNames] = useState<string[]>([])
+  const [activeSheet, setActiveSheet] = useState('')
+  const [sheetRows, setSheetRows] = useState<Record<string, MasterRow[]>>({})
+  const [importingAll, setImportingAll] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [batchId, setBatchId] = useState('')
   const [programId, setProgramId] = useState('')
@@ -163,48 +196,69 @@ function MasterImport({
       })
   }, [rows, batch, hideImported, imported, query])
 
+  function applySheet(
+    name: string,
+    source: Record<string, MasterRow[]> = sheetRows,
+    autoSelect = true
+  ): void {
+    setActiveSheet(name)
+    setRows(source[name] ?? [])
+    setSelected(new Set())
+    if (!autoSelect) return
+    const section = resolveClassSection(name, academic.sections, academic.programs, [])
+    if (section) {
+      setSectionId(section.id)
+      setProgramId(section.programId)
+      const program = academic.programs.find((item) => item.id === section.programId)
+      setBatchId(program?.batchId ?? '')
+      return
+    }
+    const firstBatch = academic.batches[0]
+    if (firstBatch) {
+      setBatchId(firstBatch.id)
+      const firstProgram = academic.programs.find((p) => p.batchId === firstBatch.id)
+      setProgramId(firstProgram?.id ?? '')
+      const firstSection = academic.sections.find((s) => s.programId === firstProgram?.id)
+      setSectionId(firstSection?.id ?? '')
+    }
+  }
+
+  function clearFile(): void {
+    setRows([])
+    setFileName('')
+    setSheetNames([])
+    setActiveSheet('')
+    setSheetRows({})
+    setSelected(new Set())
+    setError(null)
+    setResult(null)
+  }
+
   async function parseFile(file: File): Promise<void> {
     setError(null)
     setResult(null)
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' })
-      const sheetName = workbook.SheetNames[0]
-      if (!sheetName) throw new Error('The Excel file has no sheets.')
-      const sheet = workbook.Sheets[sheetName]
-      const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
-      if (raw.length === 0) throw new Error('The first sheet is empty.')
-      const regKey = findKey(raw[0], ['reg no', 'regno', 'registration no', 'registration', 'roll no', 'reg'])
-      const nameKey = findKey(raw[0], ['name', 'student name', 'student'])
-      const serialKey = findKey(raw[0], ['serial no', 'serial', 'sr no', 'sr'])
-      if (!regKey) throw new Error('REG NO column not found.')
-      if (!nameKey) throw new Error('Name column not found.')
-
-      const seen = new Set<string>()
-      const parsed: MasterRow[] = []
-      for (const entry of raw) {
-        const regNo = cell(entry, regKey)
-        if (!regNo) continue
-        const key = regNo.toLowerCase()
-        if (seen.has(key)) continue
-        seen.add(key)
-        parsed.push({ serial: cell(entry, serialKey), regNo, name: cell(entry, nameKey) })
+      if (workbook.SheetNames.length === 0) throw new Error('The Excel file has no sheets.')
+      const parsedSheets: Record<string, MasterRow[]> = {}
+      for (const name of workbook.SheetNames) {
+        parsedSheets[name] = parseMasterSheet(workbook.Sheets[name])
       }
-      if (parsed.length === 0) throw new Error('No student rows found.')
-      setRows(parsed)
+      const totalRows = Object.values(parsedSheets).reduce((sum, list) => sum + list.length, 0)
+      if (totalRows === 0) throw new Error('No student rows found in the workbook.')
+      setSheetRows(parsedSheets)
+      setSheetNames(workbook.SheetNames)
       setFileName(file.name)
-      setSelected(new Set())
-      const firstBatch = academic.batches[0]
-      if (firstBatch) {
-        setBatchId(firstBatch.id)
-        const firstProgram = academic.programs.find((p) => p.batchId === firstBatch.id)
-        setProgramId(firstProgram?.id ?? '')
-        const firstSection = academic.sections.find((s) => s.programId === firstProgram?.id)
-        setSectionId(firstSection?.id ?? '')
-      }
+      const firstSheet =
+        workbook.SheetNames.find((name) => parsedSheets[name].length > 0) ?? workbook.SheetNames[0]
+      applySheet(firstSheet, parsedSheets, true)
     } catch (err) {
       setError(errorMessage(err))
       setRows([])
       setFileName('')
+      setSheetNames([])
+      setActiveSheet('')
+      setSheetRows({})
     }
   }
 
@@ -267,6 +321,64 @@ function MasterImport({
     }
   }
 
+  async function importAllSheets(): Promise<void> {
+    if (sheetNames.length === 0) return
+    setError(null)
+    setResult(null)
+    setImportingAll(true)
+    const alreadyImported = new Set(students.map((student) => student.regNo.toLowerCase()))
+    let imported = 0
+    let skipped = 0
+    let matched = 0
+    const unmatched: string[] = []
+    const failures: string[] = []
+    try {
+      for (const name of sheetNames) {
+        const list = sheetRows[name] ?? []
+        if (list.length === 0) continue
+        const section = resolveClassSection(name, academic.sections, academic.programs, [])
+        if (!section) {
+          unmatched.push(name)
+          continue
+        }
+        const program = academic.programs.find((item) => item.id === section.programId)
+        if (!program) {
+          unmatched.push(name)
+          continue
+        }
+        matched++
+        const payload = list
+          .filter((row) => row.regNo && !alreadyImported.has(row.regNo.toLowerCase()))
+          .map((row) => ({ regNo: row.regNo, name: row.name }))
+        if (payload.length === 0) continue
+        try {
+          const res = await window.phase2.students.import({
+            batchId: program.batchId,
+            programId: section.programId,
+            sectionId: section.id,
+            rows: payload
+          })
+          imported += res.imported
+          skipped += res.skipped
+          for (const row of payload) alreadyImported.add(row.regNo.toLowerCase())
+        } catch (err) {
+          failures.push(`${name}: ${errorMessage(err)}`)
+        }
+      }
+      const parts = [`Imported ${imported} from ${matched} sheets`, `skipped ${skipped}`]
+      if (unmatched.length > 0) parts.push(`unmatched sheets: ${unmatched.join(', ')}`)
+      if (failures.length > 0) parts.push(`errors: ${failures.join('; ')}`)
+      setResult(parts.join(' · '))
+      if (unmatched.length > 0 || failures.length > 0) {
+        setError('Some sheets could not be imported. See the summary above.')
+      }
+      setSelected(new Set())
+      onRefresh()
+    } finally {
+      setImportingAll(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -291,13 +403,31 @@ function MasterImport({
           {fileName && (
             <span className="inline-flex items-center gap-2 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
               {fileName}
-              <button onClick={() => { setRows([]); setFileName('') }} className="text-slate-500 hover:text-slate-800">
+              <button onClick={clearFile} className="text-slate-500 hover:text-slate-800">
                 <X size={13} />
               </button>
             </span>
           )}
+          {sheetNames.length > 1 && (
+            <label className="text-xs font-medium text-slate-600">
+              Sheet
+              <select
+                value={activeSheet}
+                onChange={(e) => applySheet(e.target.value)}
+                className="ml-2 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              >
+                {sheetNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name} ({sheetRows[name]?.length ?? 0})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <span className="text-xs text-slate-500">
-            {rows.length > 0 ? `${rows.length} rows parsed` : 'Serial no, REG NO, Name'}
+            {rows.length > 0
+              ? `${rows.length} rows${sheetNames.length > 1 ? ` in ${activeSheet}` : ''}`
+              : 'Serial no, REG NO, Name'}
           </span>
         </div>
         {error && (
@@ -372,7 +502,7 @@ function MasterImport({
                 ))}
               </select>
             </label>
-            <div className="flex items-end">
+            <div className="flex flex-col justify-end gap-2">
               <button
                 onClick={() => void importSelected()}
                 disabled={!sectionId || selected.size === 0}
@@ -380,6 +510,15 @@ function MasterImport({
               >
                 Import Selected ({selected.size})
               </button>
+              {sheetNames.length > 1 && (
+                <button
+                  onClick={() => void importAllSheets()}
+                  disabled={importingAll}
+                  className="w-full rounded-lg border border-blue-900 px-4 py-2 text-sm font-semibold text-blue-900 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {importingAll ? 'Importing…' : `Import All Sheets (${sheetNames.length})`}
+                </button>
+              )}
             </div>
           </div>
 
