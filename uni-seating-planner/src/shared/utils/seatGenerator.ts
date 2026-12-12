@@ -7,12 +7,48 @@ const ZONE_TAG: Record<ZoneType, string> = {
   backDynamic: 'BACK'
 }
 
+export function seatBlockKey(row: number, col: number): string {
+  return `${row}:${col}`
+}
+
+export function isSeatBlocked(config: SeatZoneConfig | undefined, row: number, col: number): boolean {
+  return Boolean(config?.blockedSeats?.includes(seatBlockKey(row, col)))
+}
+
+function normalizeBlockedSeats(value: unknown, rows: number, columns: number): string[] {
+  if (!Array.isArray(value)) return []
+  const out: string[] = []
+  for (const item of value) {
+    let row: number
+    let col: number
+    if (typeof item === 'string') {
+      const m = item.trim().match(/^(\d+)[:,-](\d+)$/)
+      if (!m) continue
+      row = Number(m[1])
+      col = Number(m[2])
+    } else if (item && typeof item === 'object') {
+      const r = (item as { row?: unknown; col?: unknown }).row
+      const c = (item as { row?: unknown; col?: unknown }).col
+      row = Number(r)
+      col = Number(c)
+    } else {
+      continue
+    }
+    if (!Number.isInteger(row) || !Number.isInteger(col)) continue
+    if (row < 1 || col < 1 || row > rows || col > columns) continue
+    const key = seatBlockKey(row, col)
+    if (!out.includes(key)) out.push(key)
+  }
+  return out
+}
+
 function makeZoneConfig(overrides?: Partial<SeatZoneConfig>): SeatZoneConfig {
   return {
     enabled: false,
     rows: 1,
     columns: 3,
     internalAisles: [],
+    blockedSeats: [],
     ...overrides
   }
 }
@@ -60,7 +96,17 @@ export function resizeSections(sections: RoomSection[], aisleCount: number): Roo
 
 function zoneSeatCount(zone: SeatZoneConfig | undefined): number {
   if (!zone?.enabled) return 0
-  return Math.max(0, zone.rows || 0) * Math.max(0, zone.columns || 0)
+  const rows = Math.max(0, zone.rows || 0)
+  const cols = Math.max(0, zone.columns || 0)
+  const total = rows * cols
+  const blocked = (zone.blockedSeats ?? []).filter((key) => {
+    const m = key.match(/^(\d+)[:,-](\d+)$/)
+    if (!m) return false
+    const r = Number(m[1])
+    const c = Number(m[2])
+    return r >= 1 && r <= rows && c >= 1 && c <= cols
+  }).length
+  return Math.max(0, total - blocked)
 }
 
 function zoneBenchCount(zone: SeatZoneConfig | undefined): number {
@@ -88,6 +134,7 @@ export function generateZoneSeats(
         zone,
         row: r,
         col: c,
+        blocked: isSeatBlocked(config, r, c),
         assignedStudent: null
       })
     }
@@ -146,11 +193,13 @@ export function normalizeZone(zone: Partial<SeatZoneConfig> | undefined, fallbac
         .sort((a, b) => a - b)
         .filter((n, i, arr) => arr.indexOf(n) === i)
     : []
+  const blockedSeats = normalizeBlockedSeats(z.blockedSeats, rows, columns)
   return {
     enabled: typeof z.enabled === 'boolean' ? z.enabled : fallback.enabled,
     rows,
     columns,
-    internalAisles
+    internalAisles,
+    blockedSeats
   }
 }
 

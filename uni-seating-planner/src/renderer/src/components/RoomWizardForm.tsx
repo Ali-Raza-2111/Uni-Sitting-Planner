@@ -63,7 +63,14 @@ function ZoneEditor({
             <button
               type="button"
               disabled={!canEdit}
-              onClick={() => set({ rows: Math.max(title === 'Fixed' ? 1 : 0, zone.rows - 1) })}
+              onClick={() => {
+                const rows = Math.max(title === 'Fixed' ? 1 : 0, zone.rows - 1)
+                const blockedSeats = (zone.blockedSeats ?? []).filter((key) => {
+                  const m = key.match(/^(\d+)[:,-](\d+)$/)
+                  return !m || Number(m[1]) <= rows
+                })
+                set({ rows, blockedSeats })
+              }}
               className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs hover:bg-slate-50 disabled:opacity-50"
             >
               -
@@ -74,7 +81,15 @@ function ZoneEditor({
               max={50}
               disabled={!canEdit}
               value={zone.rows}
-              onChange={(e) => set({ rows: clampInt(e.target.value, title === 'Fixed' ? 1 : 0, 50, zone.rows) })}
+              onChange={(e) => {
+                const rows = clampInt(e.target.value, title === 'Fixed' ? 1 : 0, 50, zone.rows)
+                const blockedSeats = (zone.blockedSeats ?? []).filter((key) => {
+                  const m = key.match(/^(\d+)[:,-](\d+)$/)
+                  if (!m) return false
+                  return Number(m[1]) <= rows
+                })
+                set({ rows, blockedSeats })
+              }}
               className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm disabled:bg-slate-50"
             />
             <button
@@ -99,7 +114,12 @@ function ZoneEditor({
             onChange={(e) => {
               const columns = clampInt(e.target.value, 1, 20, zone.columns)
               const internalAisles = zone.internalAisles.filter((a) => a > 0 && a < columns)
-              set({ columns, internalAisles })
+              const blockedSeats = (zone.blockedSeats ?? []).filter((key) => {
+                const m = key.match(/^(\d+)[:,-](\d+)$/)
+                if (!m) return false
+                return Number(m[2]) <= columns
+              })
+              set({ columns, internalAisles, blockedSeats })
             }}
             className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm disabled:bg-slate-50"
           />
@@ -161,27 +181,28 @@ function Accordion({
 }
 
 export default function RoomWizardForm({ room, focusDynamicTick, onChange }: Props): React.JSX.Element {
-  const [expandedSection, setExpandedSection] = useState<string | null>(room.sections[0]?.id ?? null)
+  const [sectionSelection, setExpandedSection] = useState<string | null>(
+    room.sections[0]?.id ?? null
+  )
   const [expandedZone, setExpandedZone] = useState<Record<string, 'front' | 'back' | null>>({})
   const dynamicRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    if (focusDynamicTick > 0) {
-      const first = room.sections[0]?.id ?? null
-      if (first) {
-        setExpandedSection(first)
-        setExpandedZone((prev) => ({ ...prev, [first]: 'front' }))
-      }
-      setTimeout(() => dynamicRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
-    }
-  }, [focusDynamicTick, room.sections])
+  const expandedSection =
+    sectionSelection && room.sections.some((section) => section.id === sectionSelection)
+      ? sectionSelection
+      : (room.sections[0]?.id ?? null)
 
-  // keep expanded section valid
   useEffect(() => {
-    if (expandedSection && !room.sections.some((s) => s.id === expandedSection)) {
-      setExpandedSection(room.sections[0]?.id ?? null)
-    }
-  }, [room.sections, expandedSection])
+    if (focusDynamicTick <= 0) return
+    const first = room.sections[0]?.id ?? null
+    if (!first) return
+    const timer = setTimeout(() => {
+      setExpandedSection(first)
+      setExpandedZone((prev) => ({ ...prev, [first]: 'front' }))
+      dynamicRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 50)
+    return () => clearTimeout(timer)
+  }, [focusDynamicTick, room.sections])
 
   const update = (patch: Partial<Room>): void => onChange({ ...room, ...patch })
 

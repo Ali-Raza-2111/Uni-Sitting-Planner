@@ -68,6 +68,8 @@ export interface StudentImportResult {
   imported: number
   skipped: number
   total: number
+  warnings?: string[]
+  warningCount?: number
 }
 
 export type AddDropAction = 'ADD' | 'DROP'
@@ -83,16 +85,9 @@ export interface AddDropRecord {
   sourceBatchHint: string
   isRepeat: boolean
   createdAt: string
+  seq: number
   mappedSectionId: string | null
   mappedClassLabel: string | null
-}
-
-export interface AddDropAlias {
-  id: string
-  alias: string
-  sectionId: string
-  classLabel: string
-  createdAt: string
 }
 
 export interface AddDropImportInput {
@@ -106,11 +101,6 @@ export interface AddDropImportInput {
     sourceBatchHint: string
     isRepeat: boolean
   }>
-}
-
-export interface AliasInput {
-  alias: string
-  sectionId: string
 }
 
 export interface SlotClassConfig {
@@ -174,6 +164,7 @@ export interface SeatAssignment {
   zone: AllocationZone
   row: number
   col: number
+  blocked?: boolean
   student: RosterStudent | null
 }
 
@@ -203,6 +194,8 @@ export interface SlotAllocation {
   assignedCount: number
   unassigned: RosterStudent[]
   generatedAt: string
+  rosterRevision?: number
+  duplicateCount?: number
 }
 
 export interface SeatSearchResult {
@@ -292,12 +285,10 @@ export interface Phase2Api {
     list: () => Promise<DbStudent[]>
     import: (input: StudentImportInput) => Promise<StudentImportResult>
     delete: (id: string) => Promise<IdResult>
+    getRevision: () => Promise<number>
     listAddDrop: () => Promise<AddDropRecord[]>
     importAddDrop: (input: AddDropImportInput) => Promise<StudentImportResult>
     deleteAddDrop: (id: string) => Promise<IdResult>
-    listAliases: () => Promise<AddDropAlias[]>
-    saveAlias: (input: AliasInput) => Promise<AddDropAlias[]>
-    deleteAlias: (id: string) => Promise<AddDropAlias[]>
   }
   rooms: {
     getAll: () => Promise<Room[]>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   CalendarDays,
@@ -8,6 +8,7 @@ import {
   MapPin,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Users,
@@ -15,7 +16,6 @@ import {
 } from 'lucide-react'
 import type {
   AcademicData,
-  AddDropAlias,
   AddDropRecord,
   DbStudent,
   ExamSession,
@@ -24,7 +24,7 @@ import type {
   SlotAllocation
 } from '@shared/types/phase2'
 import type { Room } from '@shared/types/room'
-import { formatLongDate, formatShortDate } from '@shared/utils/phase2'
+import { addDropRecordMatchesClass, formatLongDate, formatShortDate } from '@shared/utils/phase2'
 import { errorMessage } from '../lib/errors'
 import { buildOfficialPdfHtml } from '../pdf/officialPdf'
 import SlotEditor, { type SlotDraft } from './SlotEditor'
@@ -34,8 +34,8 @@ interface Props {
   academic: AcademicData
   students: DbStudent[]
   addDrop: AddDropRecord[]
-  aliases: AddDropAlias[]
   rooms: Room[]
+  rosterRevision: number
 }
 
 const inputClass =
@@ -54,12 +54,12 @@ function zoneLabel(zone: string): string {
   return 'Fixed'
 }
 
-export default function ScheduleTab({
+function ScheduleTab({
   academic,
   students,
   addDrop,
-  aliases,
-  rooms
+  rooms,
+  rosterRevision
 }: Props): React.JSX.Element {
   const [sessions, setSessions] = useState<ExamSession[]>([])
   const [selectedSessionId, setSelectedSessionId] = useState('')
@@ -81,28 +81,37 @@ export default function ScheduleTab({
   const [results, setResults] = useState<SearchResults | null>(null)
   const [highlightRegNo, setHighlightRegNo] = useState<string | null>(null)
 
-  useEffect(() => {
-    void refreshSessions()
-  }, [])
-
   async function refreshSessions(): Promise<void> {
     try {
       const list = await window.phase2.sessions.list()
       setSessions(list)
-      setSelectedSessionId((prev) => (list.some((item) => item.id === prev) ? prev : list[0]?.id ?? ''))
+      setSelectedSessionId((prev) =>
+        list.some((item) => item.id === prev) ? prev : (list[0]?.id ?? '')
+      )
     } catch (err) {
       setError(errorMessage(err))
     }
   }
 
   useEffect(() => {
-    if (!selectedSessionId) {
-      setSlots([])
-      setAllocations({})
-      setSelectedSlotId(null)
-      return
-    }
+    const timer = window.setTimeout(() => void refreshSessions(), 0)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
     let cancelled = false
+    if (!selectedSessionId) {
+      // Defer the reset so the effect does not trigger a synchronous cascading render.
+      queueMicrotask(() => {
+        if (cancelled) return
+        setSlots([])
+        setAllocations({})
+        setSelectedSlotId(null)
+      })
+      return () => {
+        cancelled = true
+      }
+    }
     void (async () => {
       try {
         const [slotList, allocationList] = await Promise.all([
@@ -115,7 +124,7 @@ export default function ScheduleTab({
         for (const item of allocationList) map[item.slotId] = item
         setAllocations(map)
         setSelectedSlotId((prev) =>
-          slotList.some((slot) => slot.id === prev) ? prev : slotList[0]?.id ?? null
+          slotList.some((slot) => slot.id === prev) ? prev : (slotList[0]?.id ?? null)
         )
         setDraft(null)
         setHighlightRegNo(null)
@@ -133,21 +142,41 @@ export default function ScheduleTab({
     () => slots.find((slot) => slot.id === selectedSlotId) ?? null,
     [slots, selectedSlotId]
   )
-  const allocation = selectedSlotId ? allocations[selectedSlotId] ?? null : null
+  const allocation = selectedSlotId ? (allocations[selectedSlotId] ?? null) : null
+  const activeRoomId =
+    allocation && allocation.rooms.some((room) => room.roomId === selectedRoomId)
+      ? selectedRoomId
+      : (allocation?.rooms[0]?.roomId ?? null)
   const activeRoom = useMemo(() => {
     if (!allocation) return null
-    return allocation.rooms.find((room) => room.roomId === selectedRoomId) ?? allocation.rooms[0] ?? null
-  }, [allocation, selectedRoomId])
+    return (
+      allocation.rooms.find((room) => room.roomId === activeRoomId) ?? allocation.rooms[0] ?? null
+    )
+  }, [allocation, activeRoomId])
 
-  useEffect(() => {
-    if (!allocation) {
-      setSelectedRoomId(null)
-      return
+  const staleSlotIds = useMemo(() => {
+    const stale = new Set<string>()
+    for (const slot of slots) {
+      const slotAllocation = allocations[slot.id]
+      if (!slotAllocation) continue
+      if (typeof slotAllocation.rosterRevision === 'number') {
+        if (slotAllocation.rosterRevision !== rosterRevision) stale.add(slot.id)
+        continue
+      }
+      // Legacy allocations have no revision; fall back to the timestamp check.
+      const affected = addDrop.some(
+        (record) =>
+          record.createdAt > slotAllocation.generatedAt &&
+          slotAllocation.config.classes.some((cls) =>
+            addDropRecordMatchesClass(record, cls, academic.sections, academic.programs)
+          )
+      )
+      if (affected) stale.add(slot.id)
     }
-    if (!allocation.rooms.some((room) => room.roomId === selectedRoomId)) {
-      setSelectedRoomId(allocation.rooms[0]?.roomId ?? null)
-    }
-  }, [allocation, selectedRoomId])
+    return stale
+  }, [slots, allocations, addDrop, academic, rosterRevision])
+
+  const staleAllocation = Boolean(allocation && staleSlotIds.has(allocation.slotId))
 
   useEffect(() => {
     if (!highlightRegNo) return
@@ -156,7 +185,7 @@ export default function ScheduleTab({
       element?.scrollIntoView({ block: 'center', behavior: 'smooth' })
     }, 120)
     return () => window.clearTimeout(timer)
-  }, [highlightRegNo, selectedSlotId, selectedRoomId, allocation])
+  }, [highlightRegNo, selectedSlotId, activeRoomId, allocation])
 
   const groupedSlots = useMemo(() => {
     const groups = new Map<string, ExamSlot[]>()
@@ -225,7 +254,12 @@ export default function ScheduleTab({
   }
 
   function newSlot(): void {
-    setDraft({ examDate: selectedSlot?.examDate ?? todayIso(), timeSlot: '', classes: [], roomIds: [] })
+    setDraft({
+      examDate: selectedSlot?.examDate ?? todayIso(),
+      timeSlot: '',
+      classes: [],
+      roomIds: []
+    })
     setError(null)
     setNotice(null)
   }
@@ -301,12 +335,28 @@ export default function ScheduleTab({
       const result = await window.phase2.slots.generate(selectedSlotId)
       setAllocations((prev) => ({ ...prev, [selectedSlotId]: result }))
       setSelectedRoomId(result.rooms[0]?.roomId ?? null)
-      setNotice(`Seating generated for ${result.assignedCount} students.`)
+      const duplicateCount = result.duplicateCount ?? 0
+      setNotice(
+        `Seating generated for ${result.assignedCount} students.` +
+          (duplicateCount > 0
+            ? ` ${duplicateCount} duplicate roster entr${duplicateCount === 1 ? 'y was' : 'ies were'} skipped.`
+            : '')
+      )
     } catch (err) {
       setError(errorMessage(err))
     } finally {
       setBusy(false)
     }
+  }
+
+  async function regenerateExisting(): Promise<void> {
+    if (!selectedSlotId) return
+    if (
+      !window.confirm('Regenerate seating for this slot? The current seating will be replaced.')
+    ) {
+      return
+    }
+    await generateExisting()
   }
 
   async function deleteSlot(slotId: string): Promise<void> {
@@ -321,7 +371,7 @@ export default function ScheduleTab({
         delete next[slotId]
         return next
       })
-      setSelectedSlotId((prev) => (prev === slotId ? list[0]?.id ?? null : prev))
+      setSelectedSlotId((prev) => (prev === slotId ? (list[0]?.id ?? null) : prev))
       setDraft(null)
       setNotice('Slot deleted.')
     } catch (err) {
@@ -341,7 +391,7 @@ export default function ScheduleTab({
       const found = await window.phase2.search.query(
         selectedSessionId,
         query,
-        searchScope === 'slot' ? selectedSlotId ?? undefined : undefined
+        searchScope === 'slot' ? (selectedSlotId ?? undefined) : undefined
       )
       setResults(found)
     } catch (err) {
@@ -370,7 +420,7 @@ export default function ScheduleTab({
     }
 
     let pages: SlotAllocation[] = generated
-    let fileName = 'seating-plan.pdf'
+    let fileName: string
     if (scope === 'room') {
       if (!allocation || !activeRoom) return
       pages = [{ ...allocation, rooms: [activeRoom] }]
@@ -389,10 +439,7 @@ export default function ScheduleTab({
     setNotice(null)
     try {
       const html = buildOfficialPdfHtml(pages)
-      const res = await window.phase2.plan.exportPdf(
-        html,
-        fileName.replace(/[^\w.-]+/g, '_')
-      )
+      const res = await window.phase2.plan.exportPdf(html, fileName.replace(/[^\w.-]+/g, '_'))
       if (res.ok) setNotice('PDF exported.')
       else if (!res.cancelled) setError(res.error ?? 'PDF export failed.')
     } catch (err) {
@@ -465,7 +512,11 @@ export default function ScheduleTab({
               : 'border-emerald-200 bg-emerald-50 text-emerald-700'
           }`}
         >
-          {error ? <AlertTriangle size={15} className="mt-0.5" /> : <CheckCircle2 size={15} className="mt-0.5" />}
+          {error ? (
+            <AlertTriangle size={15} className="mt-0.5" />
+          ) : (
+            <CheckCircle2 size={15} className="mt-0.5" />
+          )}
           <span className="flex-1">{error ?? notice}</span>
           <button
             onClick={() => {
@@ -529,9 +580,22 @@ export default function ScheduleTab({
                             {slot.timeSlot}
                           </span>
                           {generated ? (
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="Generated" />
+                            staleSlotIds.has(slot.id) ? (
+                              <span
+                                className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                                title="Roster changed — regenerate seating"
+                              />
+                            ) : (
+                              <span
+                                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                                title="Generated"
+                              />
+                            )
                           ) : (
-                            <span className="h-1.5 w-1.5 rounded-full bg-slate-300" title="Not generated" />
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-slate-300"
+                              title="Not generated"
+                            />
                           )}
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
@@ -574,7 +638,6 @@ export default function ScheduleTab({
               rooms={rooms}
               students={students}
               addDrop={addDrop}
-              aliases={aliases}
               busy={busy}
               onChange={setDraft}
               onSave={() => void saveDraft(false)}
@@ -674,6 +737,13 @@ export default function ScheduleTab({
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button
+                          onClick={() => void regenerateExisting()}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          <RefreshCw size={13} /> Regenerate Seating
+                        </button>
+                        <button
                           onClick={() => void exportPdf('room')}
                           disabled={!activeRoom || busy}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -696,6 +766,34 @@ export default function ScheduleTab({
                         </button>
                       </div>
                     </div>
+
+                    {staleAllocation && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        <AlertTriangle size={14} className="shrink-0" />
+                        <span className="flex-1">
+                          Student or Add/Drop data changed after this seating was generated.
+                          Regenerate to apply the new roster.
+                        </span>
+                        <button
+                          onClick={() => void regenerateExisting()}
+                          disabled={busy}
+                          className="rounded-md bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-950 disabled:opacity-50"
+                        >
+                          Regenerate
+                        </button>
+                      </div>
+                    )}
+
+                    {(allocation.duplicateCount ?? 0) > 0 && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+                        <AlertTriangle size={14} className="shrink-0" />
+                        <span className="flex-1">
+                          {allocation.duplicateCount} duplicate roster entr
+                          {(allocation.duplicateCount ?? 0) === 1 ? 'y was' : 'ies were'} skipped
+                          because a student can only sit one paper per slot.
+                        </span>
+                      </div>
+                    )}
 
                     <div className="mt-3 flex flex-wrap gap-2">
                       {allocation.rooms.map((room) => {
@@ -740,7 +838,9 @@ export default function ScheduleTab({
                       </div>
                       <select
                         value={searchScope}
-                        onChange={(e) => setSearchScope(e.target.value === 'slot' ? 'slot' : 'session')}
+                        onChange={(e) =>
+                          setSearchScope(e.target.value === 'slot' ? 'slot' : 'session')
+                        }
                         className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700 outline-none focus:border-blue-900"
                       >
                         <option value="session">All Slots</option>
@@ -770,7 +870,9 @@ export default function ScheduleTab({
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-semibold text-slate-900">
                                 {student.regNo}
-                                <span className="ml-2 font-normal text-slate-500">{student.studentName}</span>
+                                <span className="ml-2 font-normal text-slate-500">
+                                  {student.studentName}
+                                </span>
                               </p>
                               <p className="mt-0.5 text-[11px] text-slate-500">
                                 {student.roomName} · {formatShortDate(student.examDate)} ·{' '}
@@ -792,7 +894,9 @@ export default function ScheduleTab({
                             className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2"
                           >
                             <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-slate-900">{cls.classLabel}</p>
+                              <p className="text-xs font-semibold text-slate-900">
+                                {cls.classLabel}
+                              </p>
                               <p className="mt-0.5 text-[11px] text-slate-500">
                                 {cls.roomName} · {formatShortDate(cls.examDate)} · {cls.timeSlot} ·{' '}
                                 {cls.count} students · {cls.firstRegNo} – {cls.lastRegNo}
@@ -848,7 +952,9 @@ export default function ScheduleTab({
                           </span>
                         ))}
                         {activeRoom.classCounts.length === 0 && (
-                          <span className="text-[11px] text-slate-500">No students seated in this room.</span>
+                          <span className="text-[11px] text-slate-500">
+                            No students seated in this room.
+                          </span>
                         )}
                       </div>
                     </div>
@@ -915,3 +1021,5 @@ export default function ScheduleTab({
     </div>
   )
 }
+
+export default memo(ScheduleTab)

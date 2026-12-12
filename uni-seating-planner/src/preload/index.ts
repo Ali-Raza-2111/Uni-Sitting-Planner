@@ -45,12 +45,10 @@ const phase2: Phase2Api = {
     list: () => ipcRenderer.invoke('phase2:students:list'),
     import: (input) => ipcRenderer.invoke('phase2:students:import', input),
     delete: (id) => ipcRenderer.invoke('phase2:students:delete', id),
+    getRevision: () => ipcRenderer.invoke('phase2:students:getRevision'),
     listAddDrop: () => ipcRenderer.invoke('phase2:students:listAddDrop'),
     importAddDrop: (input) => ipcRenderer.invoke('phase2:students:importAddDrop', input),
-    deleteAddDrop: (id) => ipcRenderer.invoke('phase2:students:deleteAddDrop', id),
-    listAliases: () => ipcRenderer.invoke('phase2:students:listAliases'),
-    saveAlias: (input) => ipcRenderer.invoke('phase2:students:saveAlias', input),
-    deleteAlias: (id) => ipcRenderer.invoke('phase2:students:deleteAlias', id)
+    deleteAddDrop: (id) => ipcRenderer.invoke('phase2:students:deleteAddDrop', id)
   },
   rooms: {
     getAll: () => ipcRenderer.invoke('rooms:getAll'),

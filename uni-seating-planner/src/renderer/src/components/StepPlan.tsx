@@ -81,7 +81,10 @@ function RoomPlanView({ roomAlloc }: { roomAlloc: RoomAllocation }): React.JSX.E
       })
   }, [roomAlloc])
 
-  const benchRows = (zone: ZoneType, rows: Map<number, SeatSlot[]>) => {
+  const benchRows = (
+    zone: ZoneType,
+    rows: Map<number, SeatSlot[]>
+  ): React.JSX.Element | null => {
     const entries = Array.from(rows.entries())
     if (entries.length === 0) return null
     return (

@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Search, Users } from 'lucide-react'
 import type {
   AcademicData,
-  AddDropAlias,
   AddDropRecord,
   DbStudent,
   SlotClassConfig
@@ -26,7 +25,6 @@ interface Props {
   rooms: Room[]
   students: DbStudent[]
   addDrop: AddDropRecord[]
-  aliases: AddDropAlias[]
   busy: boolean
   onChange: (draft: SlotDraft) => void
   onSave: () => void
@@ -43,7 +41,6 @@ export default function SlotEditor({
   rooms,
   students,
   addDrop,
-  aliases,
   busy,
   onChange,
   onSave,
@@ -80,18 +77,39 @@ export default function SlotEditor({
         students,
         addDrop,
         academic.sections,
-        academic.programs,
-        aliases
+        academic.programs
       )
       map.set(cls.sectionId, roster.length)
     }
     return map
-  }, [draft.classes, students, addDrop, academic, aliases])
+  }, [draft.classes, students, addDrop, academic])
 
   const rosterCount = useMemo(
     () => draft.classes.reduce((sum, cls) => sum + (counts.get(cls.sectionId) ?? 0), 0),
     [draft.classes, counts]
   )
+
+  const duplicateRegs = useMemo(() => {
+    const seen = new Map<string, number>()
+    for (const cls of draft.classes) {
+      const roster = resolveClassRoster(
+        cls,
+        students,
+        addDrop,
+        academic.sections,
+        academic.programs
+      )
+      for (const student of roster) {
+        const key = student.regNo.trim().toLowerCase()
+        if (!key) continue
+        seen.set(key, (seen.get(key) ?? 0) + 1)
+      }
+    }
+    return [...seen.entries()]
+      .filter(([, count]) => count > 1)
+      .map(([regNo]) => regNo)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  }, [draft.classes, students, addDrop, academic])
 
   const selectedRooms = useMemo(
     () => rooms.filter((room) => draft.roomIds.includes(room.id)),
@@ -117,8 +135,7 @@ export default function SlotEditor({
     const subject = subjects[0]
     const sibling = draft.classes.find((cls) => cls.subjectName === subject.courseName)
     const group =
-      sibling?.paperGroup ??
-      Math.max(1, ...draft.classes.map((cls) => cls.paperGroup + 1), 1)
+      sibling?.paperGroup ?? Math.max(1, ...draft.classes.map((cls) => cls.paperGroup + 1), 1)
     onChange({
       ...draft,
       classes: [
@@ -138,7 +155,9 @@ export default function SlotEditor({
   function updateClass(sectionId: string, patch: Partial<SlotClassConfig>): void {
     onChange({
       ...draft,
-      classes: draft.classes.map((cls) => (cls.sectionId === sectionId ? { ...cls, ...patch } : cls))
+      classes: draft.classes.map((cls) =>
+        cls.sectionId === sectionId ? { ...cls, ...patch } : cls
+      )
     })
   }
 
@@ -431,6 +450,13 @@ export default function SlotEditor({
                     {cls.classLabel} · G{cls.paperGroup} · {counts.get(cls.sectionId) ?? 0}
                   </span>
                 ))}
+              </div>
+            )}
+            {duplicateRegs.length > 0 && (
+              <div className="mt-3 rounded-md border border-amber-200 bg-white px-2.5 py-2 text-[11px] text-amber-800">
+                <span className="font-semibold">{duplicateRegs.length} student(s)</span> appear in
+                more than one class in this slot: {duplicateRegs.slice(0, 5).join(', ')}
+                {duplicateRegs.length > 5 ? '…' : ''}
               </div>
             )}
           </div>

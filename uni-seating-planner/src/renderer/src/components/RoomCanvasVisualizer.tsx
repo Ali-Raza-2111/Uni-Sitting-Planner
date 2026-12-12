@@ -6,6 +6,7 @@ import { Info } from 'lucide-react'
 interface Props {
   room: Room
   stats: RoomStats
+  onToggleSeat?: (sectionIndex: number, zone: ZoneType, row: number, col: number) => void
 }
 
 const ZONE_META: Record<
@@ -54,13 +55,15 @@ function ZoneBlock({
   zone,
   config,
   onHover,
-  onLeave
+  onLeave,
+  onToggleSeat
 }: {
   sectionIndex: number
   zone: ZoneType
   config: SeatZoneConfig
   onHover: (seat: SeatSlot) => void
   onLeave: () => void
+  onToggleSeat?: (sectionIndex: number, zone: ZoneType, row: number, col: number) => void
 }): React.JSX.Element | null {
   const seats = useMemo(() => generateZoneSeats(sectionIndex, zone, config), [sectionIndex, zone, config])
   if (!config.enabled || seats.length === 0) return null
@@ -90,14 +93,23 @@ function ZoneBlock({
               <Fragment key={seat.seatId}>
                 <button
                   type="button"
+                  onClick={() => onToggleSeat?.(sectionIndex, zone, seat.row, seat.col)}
                   onMouseEnter={() => onHover(seat)}
                   onMouseLeave={onLeave}
                   onFocus={() => onHover(seat)}
                   onBlur={onLeave}
-                  title={`${seat.seatId}\nBench: ${seat.benchId}`}
-                  className={`flex h-8 min-w-8 items-center justify-center rounded border px-1 text-[9px] font-semibold shadow-sm transition ${meta.seat} ${meta.seatHover}`}
+                  title={
+                    seat.blocked
+                      ? `${seat.seatId}\nBlocked (click to unblock)`
+                      : `${seat.seatId}\nBench: ${seat.benchId}${onToggleSeat ? '\nClick to block this seat' : ''}`
+                  }
+                  className={`flex h-8 min-w-8 items-center justify-center rounded border px-1 text-[9px] font-semibold shadow-sm transition ${
+                    seat.blocked
+                      ? 'border-rose-300 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                      : `${meta.seat} ${meta.seatHover}`
+                  } ${onToggleSeat ? 'cursor-pointer' : 'cursor-default'}`}
                 >
-                  C{seat.col}
+                  {seat.blocked ? '✕' : `C${seat.col}`}
                 </button>
                 {aisleSet.has(seat.col) && idx < rowSeats.length - 1 && (
                   <div
@@ -117,11 +129,13 @@ function ZoneBlock({
 function SectionColumn({
   section,
   onHover,
-  onLeave
+  onLeave,
+  onToggleSeat
 }: {
   section: RoomSection
   onHover: (seat: SeatSlot) => void
   onLeave: () => void
+  onToggleSeat?: (sectionIndex: number, zone: ZoneType, row: number, col: number) => void
 }): React.JSX.Element {
   const hasFront = section.frontDynamic.enabled && section.frontDynamic.rows > 0 && section.frontDynamic.columns > 0
   const hasBack = section.backDynamic.enabled && section.backDynamic.rows > 0 && section.backDynamic.columns > 0
@@ -140,6 +154,7 @@ function SectionColumn({
           config={section.frontDynamic}
           onHover={onHover}
           onLeave={onLeave}
+          onToggleSeat={onToggleSeat}
         />
 
         {hasFront && <div className="border-t border-dashed border-slate-200" />}
@@ -150,6 +165,7 @@ function SectionColumn({
           config={section.fixed}
           onHover={onHover}
           onLeave={onLeave}
+          onToggleSeat={onToggleSeat}
         />
 
         {hasBack && <div className="border-t border-dashed border-slate-200" />}
@@ -160,6 +176,7 @@ function SectionColumn({
           config={section.backDynamic}
           onHover={onHover}
           onLeave={onLeave}
+          onToggleSeat={onToggleSeat}
         />
       </div>
     </div>
@@ -178,7 +195,7 @@ function Aisle({ index }: { index: number }): React.JSX.Element {
   )
 }
 
-export default function RoomCanvasVisualizer({ room, stats }: Props): React.JSX.Element {
+export default function RoomCanvasVisualizer({ room, stats, onToggleSeat }: Props): React.JSX.Element {
   const [hovered, setHovered] = useState<SeatSlot | null>(null)
 
   return (
@@ -188,7 +205,8 @@ export default function RoomCanvasVisualizer({ room, stats }: Props): React.JSX.
           <div>
             <h2 className="text-base font-semibold text-slate-900">Live 2D Room Preview</h2>
             <p className="text-xs text-slate-500">
-              Top-down layout for <span className="font-medium text-slate-700">{room.name || 'Untitled Room'}</span>. Hover a seat to see its deterministic ID.
+              Top-down layout for <span className="font-medium text-slate-700">{room.name || 'Untitled Room'}</span>. Hover a seat to see its ID.
+              {onToggleSeat ? ' Click a seat to block/unblock it (blocked seats won’t be assigned).' : ''}
             </p>
           </div>
           <div className="rounded-lg bg-slate-50 px-3 py-2 text-right ring-1 ring-slate-200">
@@ -224,7 +242,12 @@ export default function RoomCanvasVisualizer({ room, stats }: Props): React.JSX.
             <div className="flex min-w-max items-stretch gap-3">
               {room.sections.map((section, idx) => (
                 <Fragment key={section.id}>
-                  <SectionColumn section={section} onHover={setHovered} onLeave={() => setHovered(null)} />
+                  <SectionColumn
+                    section={section}
+                    onHover={setHovered}
+                    onLeave={() => setHovered(null)}
+                    onToggleSeat={onToggleSeat}
+                  />
                   {idx < room.sections.length - 1 && <Aisle index={idx + 1} />}
                 </Fragment>
               ))}

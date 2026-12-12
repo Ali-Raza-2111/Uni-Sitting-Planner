@@ -1,6 +1,5 @@
 import { getDb } from './database'
 import { getAcademicData } from './academicRepo'
-import { listAliases } from './studentRepo'
 import type {
   ClassSearchResult,
   SearchResults,
@@ -65,7 +64,6 @@ export function searchSession(
     .map(seatRow)
 
   const academic = getAcademicData()
-  const aliases = listAliases()
   const normalizedQuery = normalizeClassLabel(q)
   const labels = new Set<string>()
 
@@ -78,7 +76,7 @@ export function searchSession(
     labels.add(text(row.class_label))
   }
 
-  const resolved = resolveClassSection(q, academic.sections, academic.programs, aliases)
+  const resolved = resolveClassSection(q, academic.sections, academic.programs)
   if (resolved) labels.add(resolved.classLabel)
 
   if (normalizedQuery) {

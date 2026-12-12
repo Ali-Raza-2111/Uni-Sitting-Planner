@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus, Upload, Download, PencilRuler, Trash2, X } from 'lucide-react'
-import type { Room } from '@shared/types/room'
-import { calculateRoomStats, createEmptyRoom, normalizeRoom } from '@shared/utils/seatGenerator'
+import type { Room, ZoneType } from '@shared/types/room'
+import { calculateRoomStats, createEmptyRoom, normalizeRoom, seatBlockKey } from '@shared/utils/seatGenerator'
 import { errorMessage } from '../lib/errors'
 import RoomWizardForm from './RoomWizardForm'
 import RoomCanvasVisualizer from './RoomCanvasVisualizer'
@@ -37,7 +37,7 @@ export default function RoomsTab({
   function openEditRoom(room: Room, focusDynamic = false): void {
     setDraft(normalizeRoom(JSON.parse(JSON.stringify(room)) as Room))
     setEditorOpen(true)
-    setFocusDynamicTick(focusDynamic ? Date.now() : 0)
+    setFocusDynamicTick((tick) => (focusDynamic ? tick + 1 : 0))
   }
 
   async function handleSaveDraft(): Promise<void> {
@@ -67,6 +67,24 @@ export default function RoomsTab({
     } catch (err) {
       setActionError(errorMessage(err))
     }
+  }
+
+  function toggleDraftSeat(sectionIndex: number, zone: ZoneType, row: number, col: number): void {
+    setDraft((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        sections: prev.sections.map((section) => {
+          if (section.sectionIndex !== sectionIndex) return section
+          const config = section[zone]
+          const key = seatBlockKey(row, col)
+          const set = new Set(config.blockedSeats ?? [])
+          if (set.has(key)) set.delete(key)
+          else set.add(key)
+          return { ...section, [zone]: { ...config, blockedSeats: [...set] } }
+        })
+      }
+    })
   }
 
   const statsForDraft = draft ? calculateRoomStats(draft) : null
@@ -125,8 +143,8 @@ export default function RoomsTab({
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-rose-800">
-              Delete <span className="font-semibold">"{pendingDelete.name}"</span>? This cannot be
-              undone.
+              Delete <span className="font-semibold">&ldquo;{pendingDelete.name}&rdquo;</span>? This
+              cannot be undone.
             </p>
             <div className="flex gap-2">
               <button
@@ -245,10 +263,18 @@ export default function RoomsTab({
 
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-0 overflow-hidden xl:grid-cols-[560px_minmax(0,1fr)]">
               <div className="min-h-0 overflow-auto border-r border-slate-200">
-                <RoomWizardForm room={draft} focusDynamicTick={focusDynamicTick} onChange={setDraft} />
+                <RoomWizardForm
+                  room={draft}
+                  focusDynamicTick={focusDynamicTick}
+                  onChange={setDraft}
+                />
               </div>
               <div className="min-h-0 overflow-auto bg-slate-50/40">
-                <RoomCanvasVisualizer room={draft} stats={statsForDraft} />
+                <RoomCanvasVisualizer
+                  room={draft}
+                  stats={statsForDraft}
+                  onToggleSeat={toggleDraftSeat}
+                />
               </div>
             </div>
 

@@ -13,16 +13,14 @@ import {
 } from './db/academicRepo'
 import {
   deleteAddDrop,
-  deleteAlias,
   deleteStudent,
   importAddDrop,
   importStudents,
   listAddDrop,
-  listAliases,
-  listStudents,
-  saveAlias
+  listStudents
 } from './db/studentRepo'
 import { deleteRoom, exportRooms, getAllRooms, importRooms, saveRoom } from './db/roomRepo'
+import { getRosterRevision } from './db/database'
 import {
   createSession,
   deleteSession,
@@ -38,7 +36,6 @@ import {
 import { searchSession } from './db/searchRepo'
 import type {
   AddDropImportInput,
-  AliasInput,
   PdfExportResult,
   SlotInput,
   StudentImportInput
@@ -93,7 +90,13 @@ export function registerIpc(): void {
     'phase2:academic:saveSubject',
     async (
       _event,
-      input: { id?: string; batchId: string; programId: string; courseCode: string; courseName: string }
+      input: {
+        id?: string
+        batchId: string
+        programId: string
+        courseCode: string
+        courseName: string
+      }
     ) => saveSubject(input)
   )
   ipcMain.handle('phase2:academic:deleteSubject', async (_event, id: string) => deleteSubject(id))
@@ -104,14 +107,12 @@ export function registerIpc(): void {
     importStudents(input)
   )
   ipcMain.handle('phase2:students:delete', async (_event, id: string) => deleteStudent(id))
+  ipcMain.handle('phase2:students:getRevision', async () => getRosterRevision())
   ipcMain.handle('phase2:students:listAddDrop', async () => listAddDrop())
   ipcMain.handle('phase2:students:importAddDrop', async (_event, input: AddDropImportInput) =>
     importAddDrop(input)
   )
   ipcMain.handle('phase2:students:deleteAddDrop', async (_event, id: string) => deleteAddDrop(id))
-  ipcMain.handle('phase2:students:listAliases', async () => listAliases())
-  ipcMain.handle('phase2:students:saveAlias', async (_event, input: AliasInput) => saveAlias(input))
-  ipcMain.handle('phase2:students:deleteAlias', async (_event, id: string) => deleteAlias(id))
 
   // Sessions and date sheet slots
   ipcMain.handle('phase2:sessions:list', async () => listSessions())
@@ -132,8 +133,10 @@ export function registerIpc(): void {
   )
 
   // Search
-  ipcMain.handle('phase2:search:query', async (_event, sessionId: string, query: string, slotId?: string) =>
-    searchSession(sessionId, query, slotId)
+  ipcMain.handle(
+    'phase2:search:query',
+    async (_event, sessionId: string, query: string, slotId?: string) =>
+      searchSession(sessionId, query, slotId)
   )
 
   // PDF export

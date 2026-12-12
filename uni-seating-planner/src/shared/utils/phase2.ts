@@ -1,7 +1,6 @@
 import type { Room, SeatSlot, ZoneType } from '../types/room'
 import type {
   AcademicSection,
-  AddDropAlias,
   AddDropRecord,
   ClassCount,
   DbStudent,
@@ -32,66 +31,116 @@ export function formatShortDate(isoDate: string): string {
 }
 
 function normalizeReg(regNo: string): string {
-  return String(regNo ?? '').trim().toLowerCase()
+  return String(regNo ?? '')
+    .trim()
+    .toLowerCase()
 }
 
-function subjectMatches(record: AddDropRecord, cls: SlotClassConfig): boolean {
-  const recordCode = normalizeClassLabel(record.courseCode)
-  const classCode = normalizeClassLabel(cls.courseCode)
-  if (recordCode && classCode) return recordCode === classCode
+type SubjectIdentity = {
+  courseCode: string
+  subjectName: string
+}
 
-  const recordSubject = normalizeClassLabel(record.subjectName)
-  const classSubject = normalizeClassLabel(cls.subjectName)
-  if (recordSubject && classSubject) {
-    return (
-      recordSubject === classSubject ||
-      recordSubject.includes(classSubject) ||
-      classSubject.includes(recordSubject)
-    )
+function containsTokenRun(haystack: string[], needle: string[]): boolean {
+  if (needle.length < 2 || needle.length > haystack.length) return false
+  for (let start = 0; start <= haystack.length - needle.length; start++) {
+    let matched = true
+    for (let offset = 0; offset < needle.length; offset++) {
+      if (haystack[start + offset] !== needle[offset]) {
+        matched = false
+        break
+      }
+    }
+    if (matched) return true
   }
-  return true
+  return false
+}
+
+export function addDropSubjectMatches(record: SubjectIdentity, target: SubjectIdentity): boolean {
+  const recordCode = normalizeClassLabel(record.courseCode)
+  const targetCode = normalizeClassLabel(target.courseCode)
+  const recordSubject = normalizeClassLabel(record.subjectName)
+  const targetSubject = normalizeClassLabel(target.subjectName)
+
+  if (recordCode && targetCode && recordCode === targetCode) return true
+
+  if (recordSubject && targetSubject) {
+    if (recordSubject === targetSubject) return true
+    const recordTokens = recordSubject.split(' ').filter(Boolean)
+    const targetTokens = targetSubject.split(' ').filter(Boolean)
+    if (recordTokens.length >= 2 && targetTokens.length >= 2) {
+      return (
+        containsTokenRun(recordTokens, targetTokens) || containsTokenRun(targetTokens, recordTokens)
+      )
+    }
+  }
+
+  // Records without a subject are deliberately not treated as wildcards.
+  return false
 }
 
 function sectionForRecord(
   record: AddDropRecord,
   sections: AcademicSection[],
-  programs: Program[],
-  aliases: AddDropAlias[]
+  programs: Program[]
 ): AcademicSection | null {
   if (record.mappedSectionId) {
     const direct = sections.find((s) => s.id === record.mappedSectionId)
     if (direct) return direct
   }
-  return resolveClassSection(record.targetClassLabel, sections, programs, aliases)
+  return resolveClassSection(record.targetClassLabel, sections, programs)
 }
 
-export function resolveClassRoster(
+export function addDropRecordMatchesClass(
+  record: AddDropRecord,
+  cls: SlotClassConfig,
+  sections: AcademicSection[],
+  programs: Program[]
+): boolean {
+  const target = sectionForRecord(record, sections, programs)
+  return target?.id === cls.sectionId && addDropSubjectMatches(record, cls)
+}
+
+export interface ClassRosterResult {
+  roster: RosterStudent[]
+  dropped: AddDropRecord[]
+}
+
+export function resolveClassRosterDetailed(
   cls: SlotClassConfig,
   students: DbStudent[],
   addDrop: AddDropRecord[],
   sections: AcademicSection[],
-  programs: Program[],
-  aliases: AddDropAlias[]
-): RosterStudent[] {
+  programs: Program[]
+): ClassRosterResult {
   const section = sections.find((s) => s.id === cls.sectionId)
   const classLabel = section?.classLabel || cls.classLabel
   const regular = students.filter((s) => s.sectionId === cls.sectionId)
 
   const relevant = addDrop.filter((r) => {
-    const target = sectionForRecord(r, sections, programs, aliases)
-    return target?.id === cls.sectionId && subjectMatches(r, cls)
+    const target = sectionForRecord(r, sections, programs)
+    return target?.id === cls.sectionId && addDropSubjectMatches(r, cls)
   })
 
-  const dropSet = new Set(
-    relevant.filter((r) => r.actionType === 'DROP').map((r) => normalizeReg(r.regNo))
-  )
+  // Latest action wins when a student has both ADD and DROP records for this class/subject.
+  const latestByReg = new Map<string, AddDropRecord>()
+  for (const record of [...relevant].sort((a, b) => {
+    const byDate = String(b.createdAt).localeCompare(String(a.createdAt))
+    if (byDate !== 0) return byDate
+    return Number(b.seq ?? 0) - Number(a.seq ?? 0)
+  })) {
+    const key = normalizeReg(record.regNo)
+    if (!key || latestByReg.has(key)) continue
+    latestByReg.set(key, record)
+  }
 
   const result: RosterStudent[] = []
   const byReg = new Map<string, RosterStudent>()
 
   for (const student of regular) {
     const key = normalizeReg(student.regNo)
-    if (dropSet.has(key)) continue
+    const latest = latestByReg.get(key)
+    if (latest?.actionType === 'DROP') continue
     const roster: RosterStudent = {
       regNo: student.regNo,
       name: student.name,
@@ -100,7 +149,7 @@ export function resolveClassRoster(
       subjectName: cls.subjectName,
       courseCode: cls.courseCode,
       paperGroup: cls.paperGroup,
-      isRepeatAdd: false,
+      isRepeatAdd: latest?.actionType === 'ADD',
       batchCode: student.batchCode,
       programName: student.programName
     }
@@ -108,7 +157,7 @@ export function resolveClassRoster(
     byReg.set(key, roster)
   }
 
-  for (const record of relevant) {
+  for (const record of latestByReg.values()) {
     if (record.actionType !== 'ADD') continue
     const key = normalizeReg(record.regNo)
     if (!key) continue
@@ -133,7 +182,24 @@ export function resolveClassRoster(
     byReg.set(key, added)
   }
 
-  return result.sort((a, b) => a.regNo.localeCompare(b.regNo, undefined, { numeric: true }))
+  const dropped = [...latestByReg.values()]
+    .filter((record) => record.actionType === 'DROP')
+    .sort((a, b) => a.regNo.localeCompare(b.regNo, undefined, { numeric: true }))
+
+  return {
+    roster: result.sort((a, b) => a.regNo.localeCompare(b.regNo, undefined, { numeric: true })),
+    dropped
+  }
+}
+
+export function resolveClassRoster(
+  cls: SlotClassConfig,
+  students: DbStudent[],
+  addDrop: AddDropRecord[],
+  sections: AcademicSection[],
+  programs: Program[]
+): RosterStudent[] {
+  return resolveClassRosterDetailed(cls, students, addDrop, sections, programs).roster
 }
 
 export function resolveSlotRoster(
@@ -141,11 +207,10 @@ export function resolveSlotRoster(
   students: DbStudent[],
   addDrop: AddDropRecord[],
   sections: AcademicSection[],
-  programs: Program[],
-  aliases: AddDropAlias[]
+  programs: Program[]
 ): RosterStudent[] {
   return config.classes.flatMap((cls) =>
-    resolveClassRoster(cls, students, addDrop, sections, programs, aliases)
+    resolveClassRoster(cls, students, addDrop, sections, programs)
   )
 }
 
@@ -223,7 +288,7 @@ function buildFixedBenches(room: Room): Map<number, SeatBench[]> {
   const byRow = new Map<number, SeatBench[]>()
   for (const section of room.sections ?? []) {
     const sectionFixed = generated.filter(
-      (s) => s.sectionIndex === section.sectionIndex && s.zone === 'fixed'
+      (s) => s.sectionIndex === section.sectionIndex && s.zone === 'fixed' && !s.blocked
     )
     const rows = new Map<number, SeatSlot[]>()
     for (const seat of sectionFixed) {
@@ -245,13 +310,18 @@ function buildFixedBenches(room: Room): Map<number, SeatBench[]> {
   return byRow
 }
 
-function buildDynamicBenches(room: Room, zone: 'frontDynamic' | 'backDynamic'): Map<number, SeatBench[]> {
+function buildDynamicBenches(
+  room: Room,
+  zone: 'frontDynamic' | 'backDynamic'
+): Map<number, SeatBench[]> {
   const generated = generateRoomSeats(room)
   const byRow = new Map<number, SeatBench[]>()
   for (const section of room.sections ?? []) {
     const config = section[zone]
     if (!config.enabled) continue
-    const seats = generated.filter((s) => s.sectionIndex === section.sectionIndex && s.zone === zone)
+    const seats = generated.filter(
+      (s) => s.sectionIndex === section.sectionIndex && s.zone === zone && !s.blocked
+    )
     const rows = new Map<number, SeatSlot[]>()
     for (const seat of seats) {
       const list = rows.get(seat.row) ?? []
@@ -303,7 +373,13 @@ function fillBench(
     let prev: number | null = null
     for (let i = 0; i < bench.seats.length; i += 2) {
       const seat = bench.seats[i]
-      const queue = pickQueue(queues, mode === 'fixed' ? state.columnClass.get(`${seat.sectionIndex}:${seat.col}`) ?? null : state.dynamicClass.get(`${seat.sectionIndex}:${seat.zone}`) ?? null, prev)
+      const queue = pickQueue(
+        queues,
+        mode === 'fixed'
+          ? (state.columnClass.get(`${seat.sectionIndex}:${seat.col}`) ?? null)
+          : (state.dynamicClass.get(`${seat.sectionIndex}:${seat.zone}`) ?? null),
+        prev
+      )
       if (!queue) break
       const student = queue.students[queue.next++]
       if (!student) break
@@ -324,13 +400,12 @@ function fillBench(
   let prevGroup: number | null = null
   for (const seat of bench.seats) {
     if (bench.seats.length === 1 && mode === 'fixed') {
-      prevGroup =
-        state.lastGroupBySectionCol.get(`${seat.sectionIndex}:${seat.col}`) ?? null
+      prevGroup = state.lastGroupBySectionCol.get(`${seat.sectionIndex}:${seat.col}`) ?? null
     }
     const preferred =
       mode === 'fixed'
-        ? state.columnClass.get(`${seat.sectionIndex}:${seat.col}`) ?? null
-        : state.dynamicClass.get(`${seat.sectionIndex}:${seat.zone}`) ?? null
+        ? (state.columnClass.get(`${seat.sectionIndex}:${seat.col}`) ?? null)
+        : (state.dynamicClass.get(`${seat.sectionIndex}:${seat.zone}`) ?? null)
     const queue = pickQueue(queues, preferred, prevGroup)
     if (!queue) continue
     const student = queue.students[queue.next++]
@@ -378,9 +453,7 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
     queue.students.push(student)
   }
   for (const queue of queues) {
-    queue.students.sort((a, b) =>
-      a.regNo.localeCompare(b.regNo, undefined, { numeric: true })
-    )
+    queue.students.sort((a, b) => a.regNo.localeCompare(b.regNo, undefined, { numeric: true }))
   }
 
   const roomSeatings: RoomSeating[] = []
@@ -419,6 +492,7 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
       zone: seat.zone,
       row: seat.row,
       col: seat.col,
+      blocked: seat.blocked === true,
       student: state.assignment.get(seat.seatId) ?? null
     }))
 
@@ -439,7 +513,7 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
       room,
       seats,
       assignedCount,
-      capacity: generated.length,
+      capacity: generated.filter((s) => !s.blocked).length,
       classCounts
     })
   }
@@ -466,5 +540,5 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
 }
 
 export function roomCapacity(rooms: Room[]): number {
-  return rooms.reduce((sum, room) => sum + generateRoomSeats(room).length, 0)
+  return rooms.reduce((sum, room) => sum + generateRoomSeats(room).filter((s) => !s.blocked).length, 0)
 }

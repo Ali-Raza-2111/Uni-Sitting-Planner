@@ -28,6 +28,14 @@ function SeatCell({
   className: string
 }): React.JSX.Element {
   const student = seat?.student
+  if (seat?.blocked) {
+    return (
+      <td
+        title="Blocked seat"
+        className="h-9 min-w-[86px] border border-transparent bg-transparent px-1 text-center align-middle"
+      />
+    )
+  }
   return (
     <td
       data-highlight={highlight ? 'true' : undefined}

@@ -1,4 +1,4 @@
-import type { AcademicSection, AddDropAlias, Program } from '../types/phase2'
+import type { AcademicSection, Program } from '../types/phase2'
 
 const WORD_ORDINALS: Record<string, string> = {
   first: '1',
@@ -14,10 +14,13 @@ const WORD_ORDINALS: Record<string, string> = {
 }
 
 export function normalizeClassLabel(value: string): string {
-  let text = String(value ?? '')
+  const text = String(value ?? '')
     .toLowerCase()
     .replace(/&/g, ' and ')
-    .replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/g, (m) => WORD_ORDINALS[m] ?? m)
+    .replace(
+      /\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/g,
+      (m) => WORD_ORDINALS[m] ?? m
+    )
     .replace(/(\d+)(st|nd|rd|th)\b/g, '$1')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
@@ -68,20 +71,13 @@ function programCodeMatches(hint: string, programCode: string, programName: stri
 export function resolveClassSection(
   target: string,
   sections: AcademicSection[],
-  programs: Program[],
-  aliases: AddDropAlias[]
+  programs: Program[]
 ): AcademicSection | null {
   const normalized = normalizeClassLabel(target)
   if (!normalized) return null
 
   const exact = sections.find((s) => normalizeClassLabel(s.classLabel) === normalized)
   if (exact) return exact
-
-  const alias = aliases.find((a) => normalizeClassLabel(a.alias) === normalized)
-  if (alias) {
-    const byAlias = sections.find((s) => s.id === alias.sectionId)
-    if (byAlias) return byAlias
-  }
 
   const targetSig = classSignature(target)
   if (targetSig.semester == null) return null
@@ -106,16 +102,4 @@ export function resolveClassSection(
   return null
 }
 
-export function suggestAliasesForAddDrop(
-  labels: string[],
-  sections: AcademicSection[],
-  programs: Program[],
-  aliases: AddDropAlias[]
-): Record<string, string | null> {
-  const result: Record<string, string | null> = {}
-  for (const label of labels) {
-    const match = resolveClassSection(label, sections, programs, aliases)
-    result[label] = match?.id ?? null
-  }
-  return result
-}
+

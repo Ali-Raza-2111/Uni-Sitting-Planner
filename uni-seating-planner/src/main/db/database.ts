@@ -4,7 +4,11 @@ import { readFile } from 'fs/promises'
 import path from 'path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Room } from '../../shared/types/room'
-import { buildSampleRooms, calculateRoomStats, normalizeRoom } from '../../shared/utils/seatGenerator'
+import {
+  buildSampleRooms,
+  calculateRoomStats,
+  normalizeRoom
+} from '../../shared/utils/seatGenerator'
 
 let db: DatabaseSync | null = null
 
@@ -71,13 +75,7 @@ CREATE TABLE IF NOT EXISTS add_drop_records (
   source_batch_hint TEXT NOT NULL DEFAULT '',
   is_repeat INTEGER NOT NULL DEFAULT 0,
   mapped_section_id TEXT REFERENCES sections(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS add_drop_aliases (
-  id TEXT PRIMARY KEY,
-  alias TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  section_id TEXT NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 
@@ -203,23 +201,88 @@ function insertRoomRow(room: Room): void {
 async function migratePhase1Rooms(database: DatabaseSync): Promise<void> {
   const seeded = database.prepare(`SELECT value FROM meta WHERE key = 'rooms_seeded'`).get()
   if (seeded) return
-  const count = database.prepare('SELECT COUNT(*) AS n FROM rooms').get() as { n: number } | undefined
+  const count = database.prepare('SELECT COUNT(*) AS n FROM rooms').get() as
+    { n: number } | undefined
   if ((count?.n ?? 0) > 0) {
-    database
-      .prepare(`INSERT INTO meta (key, value) VALUES ('rooms_seeded', '1')`)
-      .run()
+    database.prepare(`INSERT INTO meta (key, value) VALUES ('rooms_seeded', '1')`).run()
     return
   }
 
   const oldRooms = await loadPhase1Rooms()
   const rooms = oldRooms.length > 0 ? oldRooms : buildSampleRooms()
   for (const room of rooms) insertRoomRow(room)
-  database
-    .prepare(`INSERT INTO meta (key, value) VALUES ('rooms_seeded', '1')`)
-    .run()
+  database.prepare(`INSERT INTO meta (key, value) VALUES ('rooms_seeded', '1')`).run()
   if (oldRooms.length > 0) {
     console.info(`Migrated ${oldRooms.length} Phase 1 room(s) into SQLite.`)
   }
+}
+
+function tableColumns(database: DatabaseSync, table: string): Set<string> {
+  const rows = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>
+  return new Set(rows.map((row) => String(row.name ?? '')))
+}
+
+function migrateRosterSchema(database: DatabaseSync): void {
+  // Remove legacy add/drop alias table (aliases removed — mapping is direct only).
+  database.exec('DROP TABLE IF EXISTS add_drop_aliases')
+
+  const columns = tableColumns(database, 'add_drop_records')
+  if (!columns.has('seq')) {
+    database.exec('ALTER TABLE add_drop_records ADD COLUMN seq INTEGER NOT NULL DEFAULT 0')
+  }
+
+  // Keep only the newest copy of each logical record before enforcing uniqueness.
+  database.exec(`
+    DELETE FROM add_drop_records
+    WHERE rowid NOT IN (
+      SELECT MAX(rowid)
+      FROM add_drop_records
+      GROUP BY lower(reg_no), lower(course_code), lower(subject_name),
+               lower(target_class_label), action_type
+    )
+  `)
+  database.exec('UPDATE add_drop_records SET seq = rowid WHERE seq = 0')
+
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_add_drop_unique
+    ON add_drop_records (
+      lower(reg_no), lower(course_code), lower(subject_name),
+      lower(target_class_label), action_type
+    )
+  `)
+
+  const revision = database
+    .prepare(`SELECT value FROM meta WHERE key = 'roster_revision'`)
+    .get() as { value?: string } | undefined
+  if (!revision) {
+    const max = database
+      .prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM add_drop_records')
+      .get() as { n?: number } | undefined
+    database
+      .prepare(`INSERT INTO meta (key, value) VALUES ('roster_revision', ?)`)
+      .run(String(Number(max?.n ?? 0) || 0))
+  }
+}
+
+function readRosterRevision(database: DatabaseSync): number {
+  const row = database.prepare(`SELECT value FROM meta WHERE key = 'roster_revision'`).get() as
+    { value?: string } | undefined
+  return Number(row?.value ?? 0) || 0
+}
+
+export function getRosterRevision(): number {
+  return readRosterRevision(getDb())
+}
+
+export function bumpRosterRevision(database: DatabaseSync = getDb()): number {
+  const next = readRosterRevision(database) + 1
+  database
+    .prepare(
+      `INSERT INTO meta (key, value) VALUES ('roster_revision', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+    )
+    .run(String(next))
+  return next
 }
 
 export async function initDatabase(): Promise<DatabaseSync> {
@@ -227,6 +290,7 @@ export async function initDatabase(): Promise<DatabaseSync> {
   const dbPath = path.join(app.getPath('userData'), 'university_seating.db')
   db = new DatabaseSync(dbPath)
   db.exec(SCHEMA)
+  migrateRosterSchema(db)
   await migratePhase1Rooms(db)
   return db
 }

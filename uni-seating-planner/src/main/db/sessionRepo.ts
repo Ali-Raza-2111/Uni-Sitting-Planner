@@ -1,11 +1,14 @@
 import { v4 as uuidv4 } from 'uuid'
-import { getDb } from './database'
+import { getDb, getRosterRevision } from './database'
 import { getAcademicData } from './academicRepo'
-import { listAddDrop, listAliases, listStudents } from './studentRepo'
+import { listAddDrop, listStudents } from './studentRepo'
 import { getAllRooms } from './roomRepo'
 import type {
   ExamSession,
   ExamSlot,
+  RosterStudent,
+  RoomSeating,
+  SeatAssignment,
   SlotAllocation,
   SlotClassConfig,
   SlotConfig,
@@ -46,6 +49,84 @@ function parseConfig(value: string): SlotConfig {
     return sanitizeConfig(JSON.parse(value))
   } catch {
     return { classes: [], roomIds: [] }
+  }
+}
+
+function sanitizeAllocation(raw: unknown): SlotAllocation | null {
+  if (!raw || typeof raw !== 'object') return null
+  const value = raw as Record<string, unknown>
+  const slotId = text(value.slotId)
+  const generatedAt = text(value.generatedAt)
+  const config = sanitizeConfig(value.config)
+  if (!slotId || !generatedAt || config.classes.length === 0) return null
+
+  const rooms: RoomSeating[] = []
+  const roomsRaw = Array.isArray(value.rooms) ? value.rooms : []
+  for (const item of roomsRaw) {
+    if (!item || typeof item !== 'object') continue
+    const room = item as Record<string, unknown>
+    const roomId = text(room.roomId)
+    const roomData = room.room
+    if (!roomId || !roomData || typeof roomData !== 'object') continue
+    const sections = (roomData as Record<string, unknown>).sections
+    if (!Array.isArray(sections)) continue
+
+    const seatsRaw = Array.isArray(room.seats) ? room.seats : []
+    const seats: SeatAssignment[] = []
+    for (const rawSeat of seatsRaw) {
+      if (!rawSeat || typeof rawSeat !== 'object') continue
+      const seat = rawSeat as Record<string, unknown>
+      const seatId = text(seat.seatId)
+      if (!seatId) continue
+      const student = seat.student
+      seats.push({
+        seatId,
+        benchId: text(seat.benchId),
+        sectionIndex: Number(seat.sectionIndex ?? 0) || 0,
+        zone: seat.zone === 'fixed' || seat.zone === 'backDynamic' ? seat.zone : 'frontDynamic',
+        row: Number(seat.row ?? 0) || 0,
+        col: Number(seat.col ?? 0) || 0,
+        student: student && typeof student === 'object' ? (student as RosterStudent) : null
+      })
+    }
+
+    rooms.push({
+      roomId,
+      roomName: text(room.roomName),
+      room: roomData as RoomSeating['room'],
+      seats,
+      assignedCount: Number(room.assignedCount ?? 0) || 0,
+      capacity: Number(room.capacity ?? 0) || 0,
+      classCounts: Array.isArray(room.classCounts)
+        ? (room.classCounts as RoomSeating['classCounts'])
+        : []
+    })
+  }
+  if (rooms.length === 0) return null
+
+  return {
+    slotId,
+    sessionId: text(value.sessionId),
+    examDate: text(value.examDate),
+    timeSlot: text(value.timeSlot),
+    config,
+    rooms,
+    totalStudents: Number(value.totalStudents ?? 0) || 0,
+    assignedCount: Number(value.assignedCount ?? 0) || 0,
+    unassigned: Array.isArray(value.unassigned)
+      ? (value.unassigned.filter(
+          (student) => student && typeof student === 'object'
+        ) as RosterStudent[])
+      : [],
+    generatedAt,
+    rosterRevision:
+      typeof value.rosterRevision === 'number' && Number.isFinite(value.rosterRevision)
+        ? value.rosterRevision
+        : undefined,
+    duplicateCount:
+      typeof value.duplicateCount === 'number' && Number.isFinite(value.duplicateCount)
+        ? value.duplicateCount
+        : undefined
   }
 }
 
@@ -177,22 +258,37 @@ export function generateSlot(slotId: string): SlotAllocation {
 
   const students = listStudents()
   const addDrop = listAddDrop()
-  const aliases = listAliases()
   const roster = resolveSlotRoster(
     config,
     students,
     addDrop,
     academic.sections,
-    academic.programs,
-    aliases
+    academic.programs
   )
   if (roster.length === 0) throw new Error('No students found for this slot.')
 
+  // A student can only occupy one seat in a slot. Keep the first class's entry
+  // and report how many overlapping entries were skipped.
+  const seenRegs = new Set<string>()
+  const uniqueRoster: RosterStudent[] = []
+  let duplicateCount = 0
+  for (const student of roster) {
+    const key = student.regNo.trim().toLowerCase()
+    if (!key || seenRegs.has(key)) {
+      duplicateCount++
+      continue
+    }
+    seenRegs.add(key)
+    uniqueRoster.push(student)
+  }
+  if (uniqueRoster.length === 0) throw new Error('No students found for this slot.')
+
   const capacity = roomCapacity(selectedRooms)
-  if (capacity < roster.length) {
-    throw new Error(`Capacity shortfall: ${roster.length - capacity} more seats needed.`)
+  if (capacity < uniqueRoster.length) {
+    throw new Error(`Capacity shortfall: ${uniqueRoster.length - capacity} more seats needed.`)
   }
 
+  const rosterRevision = getRosterRevision()
   const allocation = allocateSlot({
     slotId,
     sessionId: slot.sessionId,
@@ -200,8 +296,10 @@ export function generateSlot(slotId: string): SlotAllocation {
     timeSlot: slot.timeSlot,
     config,
     rooms: selectedRooms,
-    roster
+    roster: uniqueRoster
   })
+  allocation.rosterRevision = rosterRevision
+  allocation.duplicateCount = duplicateCount
 
   db.exec('BEGIN')
   try {
@@ -258,7 +356,7 @@ export function getAllocation(slotId: string): SlotAllocation | null {
     .get(slotId) as { allocation_json: string } | undefined
   if (!row) return null
   try {
-    return JSON.parse(row.allocation_json) as SlotAllocation
+    return sanitizeAllocation(JSON.parse(row.allocation_json))
   } catch {
     return null
   }
@@ -276,7 +374,7 @@ export function getAllSessionAllocations(sessionId: string): SlotAllocation[] {
     .all(sessionId)
     .map((row) => {
       try {
-        return JSON.parse(text(row.allocation_json)) as SlotAllocation
+        return sanitizeAllocation(JSON.parse(text(row.allocation_json)))
       } catch {
         return null
       }

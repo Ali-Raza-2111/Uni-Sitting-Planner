@@ -1,10 +1,28 @@
+# Dependencies
 node_modules/
+
+# Build outputs
 dist/
 out/
+release/
+
+# Environment
 .env
 .env.*
+
+# Logs
 *.log
+npm-debug.log*
+
+# Caches
 .eslintcache
+
+# OS
 .DS_Store
 Thumbs.db
+
+# Generated PDFs and local databases
 seating-plan-*.pdf
+*.db
+*.db-wal
+*.db-shm

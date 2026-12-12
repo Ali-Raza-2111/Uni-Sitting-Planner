@@ -6,6 +6,8 @@ export interface SeatZoneConfig {
   columns: number
   /** Optional 1-based column indices after which an internal sub-aisle gap appears */
   internalAisles: number[]
+  /** Blocked seat positions as "row:col" keys (e.g. "2:1" = row 2, column 1 / C1). */
+  blockedSeats?: string[]
 }
 
 export interface RoomSection {
@@ -41,6 +43,7 @@ export interface SeatSlot {
   zone: ZoneType
   row: number
   col: number
+  blocked?: boolean
   assignedStudent?: AssignedStudent | null
 }
 

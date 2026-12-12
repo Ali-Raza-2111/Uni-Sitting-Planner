@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
-import { getDb } from './database'
+import { bumpRosterRevision, getDb } from './database'
 import type {
   AcademicData,
   AcademicSection,
@@ -63,7 +63,9 @@ export function getAcademicData(): AcademicData {
     .all()
     .map(rowToBatch)
   const programs = db
-    .prepare('SELECT * FROM programs ORDER BY program_name COLLATE NOCASE, program_code COLLATE NOCASE')
+    .prepare(
+      'SELECT * FROM programs ORDER BY program_name COLLATE NOCASE, program_code COLLATE NOCASE'
+    )
     .all()
     .map(rowToProgram)
   const sections = db
@@ -131,14 +133,15 @@ export function saveBatch(input: { id?: string; batchCode: string; title: string
       nowIso()
     )
   }
+  bumpRosterRevision()
   return getAcademicData()
 }
 
 export function deleteBatch(id: string): AcademicData {
   const db = getDb()
-  const students = db
-    .prepare('SELECT COUNT(*) AS n FROM students WHERE batch_id = ?')
-    .get(id) as { n: number }
+  const students = db.prepare('SELECT COUNT(*) AS n FROM students WHERE batch_id = ?').get(id) as {
+    n: number
+  }
   if (students.n > 0) throw new Error('Batch has students. Delete students first.')
   const sections = db
     .prepare(
@@ -152,6 +155,7 @@ export function deleteBatch(id: string): AcademicData {
     throw new Error('Batch is used by a date sheet slot.')
   }
   db.prepare('DELETE FROM batches WHERE id = ?').run(id)
+  bumpRosterRevision()
   return getAcademicData()
 }
 
@@ -175,6 +179,7 @@ export function saveProgram(input: {
       'INSERT INTO programs (id, batch_id, program_code, program_name, created_at) VALUES (?, ?, ?, ?, ?)'
     ).run(uuidv4(), input.batchId, programCode, programName, nowIso())
   }
+  bumpRosterRevision()
   return getAcademicData()
 }
 
@@ -192,6 +197,7 @@ export function deleteProgram(id: string): AcademicData {
     throw new Error('Program is used by a date sheet slot.')
   }
   db.prepare('DELETE FROM programs WHERE id = ?').run(id)
+  bumpRosterRevision()
   return getAcademicData()
 }
 
@@ -215,6 +221,7 @@ export function saveSection(input: {
       'INSERT INTO sections (id, program_id, section_name, class_label, created_at) VALUES (?, ?, ?, ?, ?)'
     ).run(uuidv4(), input.programId, sectionName, classLabel, nowIso())
   }
+  bumpRosterRevision()
   return getAcademicData()
 }
 
@@ -228,6 +235,7 @@ export function deleteSection(id: string): AcademicData {
     throw new Error('Section is used by a date sheet slot.')
   }
   db.prepare('DELETE FROM sections WHERE id = ?').run(id)
+  bumpRosterRevision()
   return getAcademicData()
 }
 
@@ -252,11 +260,13 @@ export function saveSubject(input: {
       'INSERT INTO subjects (id, batch_id, program_id, course_code, course_name, created_at) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(uuidv4(), input.batchId, input.programId, courseCode, courseName, nowIso())
   }
+  bumpRosterRevision()
   return getAcademicData()
 }
 
 export function deleteSubject(id: string): AcademicData {
   if (slotUsesSubject(id)) throw new Error('Subject is used by a date sheet slot.')
   getDb().prepare('DELETE FROM subjects WHERE id = ?').run(id)
+  bumpRosterRevision()
   return getAcademicData()
 }

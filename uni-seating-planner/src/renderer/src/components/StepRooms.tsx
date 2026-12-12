@@ -142,7 +142,8 @@ export default function StepRooms({
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-rose-800">
-              Delete <span className="font-semibold">"{pendingDelete.name}"</span>? This cannot be undone.
+              Delete <span className="font-semibold">&ldquo;{pendingDelete.name}&rdquo;</span>? This
+              cannot be undone.
             </p>
             <div className="flex gap-2">
               <button

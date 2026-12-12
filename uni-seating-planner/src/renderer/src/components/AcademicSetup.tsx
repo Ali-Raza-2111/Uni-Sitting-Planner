@@ -1,12 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Pencil, Plus, Trash2, X } from 'lucide-react'
-import type {
-  AcademicData,
-  AcademicSection,
-  Batch,
-  Program,
-  Subject
-} from '@shared/types/phase2'
+import type { AcademicData, AcademicSection, Batch, Program, Subject } from '@shared/types/phase2'
 import { errorMessage } from '../lib/errors'
 
 interface Props {
@@ -94,35 +88,23 @@ const inputClass =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-900'
 
 export default function AcademicSetup({ data, onChange }: Props): React.JSX.Element {
-  const [selectedBatchId, setSelectedBatchId] = useState<string>('')
-  const [selectedProgramId, setSelectedProgramId] = useState<string>('')
+  const [batchId, setSelectedBatchId] = useState<string>('')
+  const [programId, setSelectedProgramId] = useState<string>('')
   const [modal, setModal] = useState<ModalState>(null)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    if (data.batches.length === 0) {
-      setSelectedBatchId('')
-      return
-    }
-    if (!data.batches.some((b) => b.id === selectedBatchId)) {
-      setSelectedBatchId(data.batches[0].id)
-    }
-  }, [data.batches, selectedBatchId])
+  const selectedBatchId = data.batches.some((batch) => batch.id === batchId)
+    ? batchId
+    : (data.batches[0]?.id ?? '')
 
   const programs = useMemo(
     () => data.programs.filter((p) => p.batchId === selectedBatchId),
     [data.programs, selectedBatchId]
   )
 
-  useEffect(() => {
-    if (programs.length === 0) {
-      setSelectedProgramId('')
-      return
-    }
-    if (!programs.some((p) => p.id === selectedProgramId)) {
-      setSelectedProgramId(programs[0].id)
-    }
-  }, [programs, selectedProgramId])
+  const selectedProgramId = programs.some((program) => program.id === programId)
+    ? programId
+    : (programs[0]?.id ?? '')
 
   const sections = useMemo(
     () => data.sections.filter((s) => s.programId === selectedProgramId),
@@ -220,7 +202,7 @@ export default function AcademicSetup({ data, onChange }: Props): React.JSX.Elem
           count={programs.length}
           actionLabel="Add Program"
           onAdd={() => {
-            if (!selectedBatchId) return window.alert('Create a batch first.')
+            if (data.batches.length === 0) return window.alert('Create a batch first.')
             setModal({ kind: 'program' })
           }}
         >
@@ -245,7 +227,8 @@ export default function AcademicSetup({ data, onChange }: Props): React.JSX.Elem
           count={sections.length}
           actionLabel="Add Section"
           onAdd={() => {
-            if (!selectedProgramId) return window.alert('Create a program first.')
+            if (data.batches.length === 0) return window.alert('Create a batch first.')
+            if (data.programs.length === 0) return window.alert('Create a program first.')
             setModal({ kind: 'section' })
           }}
         >
@@ -270,7 +253,8 @@ export default function AcademicSetup({ data, onChange }: Props): React.JSX.Elem
           count={subjects.length}
           actionLabel="Add Subject"
           onAdd={() => {
-            if (!selectedProgramId) return window.alert('Create a program first.')
+            if (data.batches.length === 0) return window.alert('Create a batch first.')
+            if (data.programs.length === 0) return window.alert('Create a program first.')
             setModal({ kind: 'subject' })
           }}
         >
@@ -294,12 +278,13 @@ export default function AcademicSetup({ data, onChange }: Props): React.JSX.Elem
       {modal && (
         <FormModal
           modal={modal}
+          academic={data}
           batchId={selectedBatchId}
           programId={selectedProgramId}
           saving={saving}
           onClose={() => setModal(null)}
           onSubmit={async (payload) => {
-            let next: AcademicData | null = null
+            let next: AcademicData
             if (modal.kind === 'batch') {
               next = await window.phase2.academic.saveBatch(payload as never)
             } else if (modal.kind === 'program') {
@@ -326,6 +311,7 @@ function Empty({ text }: { text: string }): React.JSX.Element {
 
 function FormModal({
   modal,
+  academic,
   batchId,
   programId,
   saving,
@@ -333,6 +319,7 @@ function FormModal({
   onSubmit
 }: {
   modal: Exclude<ModalState, null>
+  academic: AcademicData
   batchId: string
   programId: string
   saving: boolean
@@ -348,6 +335,46 @@ function FormModal({
           ? modal.section
           : modal.subject
   )
+
+  const initialBatchId =
+    modal.kind === 'program'
+      ? (modal.program?.batchId ?? batchId)
+      : modal.kind === 'section'
+        ? (academic.programs.find((p) => p.id === (modal.section?.programId ?? programId))?.batchId ??
+          batchId)
+        : modal.kind === 'subject'
+          ? (modal.subject?.batchId ?? batchId)
+          : batchId
+
+  const initialProgramId =
+    modal.kind === 'section'
+      ? (modal.section?.programId ?? programId)
+      : modal.kind === 'subject'
+        ? (modal.subject?.programId ?? programId)
+        : programId
+
+  const [selectedBatchId, setSelectedBatchId] = useState(initialBatchId)
+  const [selectedProgramId, setSelectedProgramId] = useState(initialProgramId)
+  const [selectedSectionId, setSelectedSectionId] = useState('')
+
+  const batchOptions = academic.batches
+  const programOptions = useMemo(
+    () => academic.programs.filter((p) => !selectedBatchId || p.batchId === selectedBatchId),
+    [academic.programs, selectedBatchId]
+  )
+  const sectionOptions = useMemo(
+    () => academic.sections.filter((s) => !selectedProgramId || s.programId === selectedProgramId),
+    [academic.sections, selectedProgramId]
+  )
+
+  const resolvedProgramId =
+    programOptions.some((p) => p.id === selectedProgramId)
+      ? selectedProgramId
+      : (programOptions[0]?.id ?? '')
+  const resolvedSectionId =
+    sectionOptions.some((s) => s.id === selectedSectionId)
+      ? selectedSectionId
+      : (sectionOptions[0]?.id ?? '')
 
   const [batchForm, setBatchForm] = useState({
     batchCode: modal.kind === 'batch' ? (modal.batch?.batchCode ?? '') : '',
@@ -392,24 +419,53 @@ function FormModal({
         title: batchForm.title
       }
     } else if (modal.kind === 'program') {
+      const chosenBatchId = selectedBatchId || modal.program?.batchId || batchId
+      if (!chosenBatchId) {
+        window.alert('Select a batch.')
+        return
+      }
       payload = {
         id: modal.program?.id,
-        batchId: modal.program?.batchId ?? batchId,
+        batchId: chosenBatchId,
         programCode: programForm.programCode,
         programName: programForm.programName
       }
     } else if (modal.kind === 'section') {
+      const chosenProgramId = resolvedProgramId || modal.section?.programId || programId
+      if (!selectedBatchId) {
+        window.alert('Select a batch.')
+        return
+      }
+      if (!chosenProgramId) {
+        window.alert('Select a program.')
+        return
+      }
       payload = {
         id: modal.section?.id,
-        programId: modal.section?.programId ?? programId,
+        programId: chosenProgramId,
         sectionName: sectionForm.sectionName,
         classLabel: sectionForm.classLabel
       }
     } else {
+      const chosenProgramId = resolvedProgramId || modal.subject?.programId || programId
+      const chosenBatchId =
+        selectedBatchId ||
+        academic.programs.find((p) => p.id === chosenProgramId)?.batchId ||
+        modal.subject?.batchId ||
+        batchId
+      if (!chosenBatchId) {
+        window.alert('Select a batch.')
+        return
+      }
+      if (!chosenProgramId) {
+        window.alert('Select a program.')
+        return
+      }
+      // Section dropdown is UI convenience only; subject is saved at batch+program level.
       payload = {
         id: modal.subject?.id,
-        batchId: modal.subject?.batchId ?? batchId,
-        programId: modal.subject?.programId ?? programId,
+        batchId: chosenBatchId,
+        programId: chosenProgramId,
         courseCode: subjectForm.courseCode,
         courseName: subjectForm.courseName
       }
@@ -448,8 +504,23 @@ function FormModal({
               </Field>
             </>
           )}
+
           {modal.kind === 'program' && (
             <>
+              <Field label="Batch">
+                <select
+                  value={selectedBatchId}
+                  onChange={(e) => setSelectedBatchId(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Select batch</option>
+                  {batchOptions.map((batch) => (
+                    <option key={batch.id} value={batch.id}>
+                      {batch.batchCode} — {batch.title || 'Batch'}
+                    </option>
+                  ))}
+                </select>
+              </Field>
               <Field label="Program Code">
                 <input
                   autoFocus
@@ -469,8 +540,42 @@ function FormModal({
               </Field>
             </>
           )}
+
           {modal.kind === 'section' && (
             <>
+              <Field label="Batch">
+                <select
+                  value={selectedBatchId}
+                  onChange={(e) => {
+                    const nextBatchId = e.target.value
+                    setSelectedBatchId(nextBatchId)
+                    const firstProgram = academic.programs.find((p) => p.batchId === nextBatchId)
+                    setSelectedProgramId(firstProgram?.id ?? '')
+                  }}
+                  className={inputClass}
+                >
+                  <option value="">Select batch</option>
+                  {batchOptions.map((batch) => (
+                    <option key={batch.id} value={batch.id}>
+                      {batch.batchCode} — {batch.title || 'Batch'}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Program">
+                <select
+                  value={resolvedProgramId}
+                  onChange={(e) => setSelectedProgramId(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Select program</option>
+                  {programOptions.map((program) => (
+                    <option key={program.id} value={program.id}>
+                      {program.programName} ({program.programCode})
+                    </option>
+                  ))}
+                </select>
+              </Field>
               <Field label="Section Name">
                 <input
                   autoFocus
@@ -490,8 +595,63 @@ function FormModal({
               </Field>
             </>
           )}
+
           {modal.kind === 'subject' && (
             <>
+              <Field label="Batch">
+                <select
+                  value={selectedBatchId}
+                  onChange={(e) => {
+                    const nextBatchId = e.target.value
+                    setSelectedBatchId(nextBatchId)
+                    const firstProgram = academic.programs.find((p) => p.batchId === nextBatchId)
+                    setSelectedProgramId(firstProgram?.id ?? '')
+                    setSelectedSectionId('')
+                  }}
+                  className={inputClass}
+                >
+                  <option value="">Select batch</option>
+                  {batchOptions.map((batch) => (
+                    <option key={batch.id} value={batch.id}>
+                      {batch.batchCode} — {batch.title || 'Batch'}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Program">
+                <select
+                  value={resolvedProgramId}
+                  onChange={(e) => {
+                    setSelectedProgramId(e.target.value)
+                    setSelectedSectionId('')
+                  }}
+                  className={inputClass}
+                >
+                  <option value="">Select program</option>
+                  {programOptions.map((program) => (
+                    <option key={program.id} value={program.id}>
+                      {program.programName} ({program.programCode})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Section (context only)">
+                <select
+                  value={resolvedSectionId}
+                  onChange={(e) => setSelectedSectionId(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Select section (optional)</option>
+                  {sectionOptions.map((section) => (
+                    <option key={section.id} value={section.id}>
+                      {section.classLabel}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Subject is saved for the selected program (shared across its sections).
+                </p>
+              </Field>
               <Field label="Course Code">
                 <input
                   autoFocus

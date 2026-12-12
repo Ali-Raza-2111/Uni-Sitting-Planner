@@ -1,9 +1,9 @@
 import { v4 as uuidv4 } from 'uuid'
-import { getDb } from './database'
+import { bumpRosterRevision, getDb } from './database'
 import { getAcademicData } from './academicRepo'
 import { resolveClassSection } from '../../shared/utils/classMatch'
+import { addDropSubjectMatches } from '../../shared/utils/phase2'
 import type {
-  AddDropAlias,
   AddDropImportInput,
   AddDropRecord,
   DbStudent,
@@ -93,6 +93,7 @@ export function importStudents(input: StudentImportInput): StudentImportResult {
       )
       imported++
     }
+    if (imported > 0) bumpRosterRevision(db)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -102,7 +103,16 @@ export function importStudents(input: StudentImportInput): StudentImportResult {
 }
 
 export function deleteStudent(id: string): { ok: boolean } {
-  getDb().prepare('DELETE FROM students WHERE id = ?').run(id)
+  const db = getDb()
+  db.exec('BEGIN')
+  try {
+    db.prepare('DELETE FROM students WHERE id = ?').run(id)
+    bumpRosterRevision(db)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
   return { ok: true }
 }
 
@@ -118,6 +128,7 @@ function rowToAddDrop(row: Record<string, unknown>): AddDropRecord {
     sourceBatchHint: text(row.source_batch_hint),
     isRepeat: num(row.is_repeat) === 1,
     createdAt: text(row.created_at),
+    seq: num(row.seq),
     mappedSectionId: row.mapped_section_id == null ? null : text(row.mapped_section_id),
     mappedClassLabel: row.mapped_class_label == null ? null : text(row.mapped_class_label)
   }
@@ -129,50 +140,53 @@ export function listAddDrop(): AddDropRecord[] {
       `SELECT r.*, s.class_label AS mapped_class_label
        FROM add_drop_records r
        LEFT JOIN sections s ON s.id = r.mapped_section_id
-       ORDER BY r.created_at DESC, r.reg_no COLLATE NOCASE`
+       ORDER BY r.created_at DESC, r.seq DESC, r.reg_no COLLATE NOCASE`
     )
     .all()
     .map(rowToAddDrop)
 }
 
-export function listAliases(): AddDropAlias[] {
-  return getDb()
-    .prepare(
-      `SELECT a.*, s.class_label AS class_label
-       FROM add_drop_aliases a
-       JOIN sections s ON s.id = a.section_id
-       ORDER BY a.alias COLLATE NOCASE`
-    )
-    .all()
-    .map((row) => ({
-      id: text(row.id),
-      alias: text(row.alias),
-      sectionId: text(row.section_id),
-      classLabel: text(row.class_label),
-      createdAt: text(row.created_at)
-    }))
-}
-
 export function importAddDrop(input: AddDropImportInput): StudentImportResult {
   const db = getDb()
   const academic = getAcademicData()
-  const aliases = listAliases()
+  const knownRegs = new Set(
+    (db.prepare('SELECT reg_no FROM students').all() as Array<{ reg_no?: unknown }>).map((row) =>
+      String(row.reg_no ?? '')
+        .trim()
+        .toLowerCase()
+    )
+  )
+  const subjectsByProgram = new Map<string, Array<{ courseCode: string; subjectName: string }>>()
+  for (const subject of academic.subjects) {
+    const list = subjectsByProgram.get(subject.programId) ?? []
+    list.push({ courseCode: subject.courseCode, subjectName: subject.courseName })
+    subjectsByProgram.set(subject.programId, list)
+  }
+
   const exists = db.prepare(
     `SELECT 1 AS ok FROM add_drop_records
      WHERE lower(reg_no) = lower(?)
        AND lower(course_code) = lower(?)
+       AND lower(subject_name) = lower(?)
        AND lower(target_class_label) = lower(?)
        AND action_type = ?`
   )
   const insert = db.prepare(
     `INSERT INTO add_drop_records
       (id, reg_no, student_name, course_code, subject_name, target_class_label,
-       action_type, source_batch_hint, is_repeat, mapped_section_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       action_type, source_batch_hint, is_repeat, mapped_section_id, seq, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
 
   let imported = 0
   let skipped = 0
+  let warningCount = 0
+  const warnings: string[] = []
+  const warn = (message: string): void => {
+    warningCount++
+    if (warnings.length < 200) warnings.push(message)
+  }
+
   db.exec('BEGIN')
   try {
     for (const record of input.records) {
@@ -184,27 +198,40 @@ export function importAddDrop(input: AddDropImportInput): StudentImportResult {
         continue
       }
       const courseCode = String(record.courseCode ?? '').trim()
-      if (exists.get(regNo, courseCode, targetClassLabel, actionType)) {
+      const subjectName = String(record.subjectName ?? '').trim()
+      if (exists.get(regNo, courseCode, subjectName, targetClassLabel, actionType)) {
         skipped++
         continue
       }
-      const section = resolveClassSection(
-        targetClassLabel,
-        academic.sections,
-        academic.programs,
-        aliases
-      )
+      const section = resolveClassSection(targetClassLabel, academic.sections, academic.programs)
+      if (!knownRegs.has(regNo.toLowerCase())) {
+        warn(`${regNo}: student is not in the master list.`)
+      }
+      if (!section) {
+        warn(`${regNo}: class "${targetClassLabel}" is not mapped.`)
+      } else if (!courseCode && !subjectName) {
+        warn(`${regNo}: no subject specified.`)
+      } else {
+        const subjects = subjectsByProgram.get(section.programId) ?? []
+        const matches = subjects.filter((subject) => addDropSubjectMatches(record, subject))
+        if (matches.length === 0) {
+          warn(`${regNo}: subject not found in ${section.classLabel}.`)
+        } else if (matches.length > 1) {
+          warn(`${regNo}: subject matches ${matches.length} papers in ${section.classLabel}.`)
+        }
+      }
       insert.run(
         uuidv4(),
         regNo,
         String(record.studentName ?? '').trim() || 'Student',
         courseCode,
-        String(record.subjectName ?? '').trim(),
+        subjectName,
         targetClassLabel,
         actionType,
         String(record.sourceBatchHint ?? '').trim(),
         record.isRepeat ? 1 : 0,
         section?.id ?? null,
+        bumpRosterRevision(db),
         nowIso()
       )
       imported++
@@ -214,35 +241,21 @@ export function importAddDrop(input: AddDropImportInput): StudentImportResult {
     db.exec('ROLLBACK')
     throw err
   }
-  return { imported, skipped, total: input.records.length }
+  return { imported, skipped, total: input.records.length, warnings, warningCount }
 }
 
 export function deleteAddDrop(id: string): { ok: boolean } {
-  getDb().prepare('DELETE FROM add_drop_records WHERE id = ?').run(id)
+  const db = getDb()
+  db.exec('BEGIN')
+  try {
+    db.prepare('DELETE FROM add_drop_records WHERE id = ?').run(id)
+    bumpRosterRevision(db)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
   return { ok: true }
 }
 
-export function saveAlias(input: { alias: string; sectionId: string }): AddDropAlias[] {
-  const db = getDb()
-  const alias = input.alias.trim()
-  if (!alias || !input.sectionId) throw new Error('Alias and section are required.')
-  const section = db
-    .prepare('SELECT id FROM sections WHERE id = ?')
-    .get(input.sectionId) as { id: string } | undefined
-  if (!section) throw new Error('Section not found.')
-  db.prepare(
-    `INSERT INTO add_drop_aliases (id, alias, section_id, created_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(alias) DO UPDATE SET section_id = excluded.section_id`
-  ).run(uuidv4(), alias, input.sectionId, nowIso())
-  db.prepare(
-    `UPDATE add_drop_records SET mapped_section_id = ?
-     WHERE lower(target_class_label) = lower(?)`
-  ).run(input.sectionId, alias)
-  return listAliases()
-}
 
-export function deleteAlias(id: string): AddDropAlias[] {
-  getDb().prepare('DELETE FROM add_drop_aliases WHERE id = ?').run(id)
-  return listAliases()
-}

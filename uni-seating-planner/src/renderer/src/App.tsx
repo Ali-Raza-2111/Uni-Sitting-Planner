@@ -1,13 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Component, useCallback, useEffect, useMemo, useState } from 'react'
+import type { ErrorInfo, ReactNode } from 'react'
 import { Database, GraduationCap, LayoutGrid, Users } from 'lucide-react'
 import universityLogo from './assets/university-logo.png'
 import type { Room } from '@shared/types/room'
-import type {
-  AcademicData,
-  AddDropAlias,
-  AddDropRecord,
-  DbStudent
-} from '@shared/types/phase2'
+import type { AcademicData, AddDropRecord, DbStudent } from '@shared/types/phase2'
 import { normalizeRoom } from '@shared/utils/seatGenerator'
 import { errorMessage } from './lib/errors'
 import AcademicSetup from './components/AcademicSetup'
@@ -26,13 +22,49 @@ const TABS: Array<{ id: TabId; label: string; icon: typeof GraduationCap }> = [
 
 const EMPTY_ACADEMIC: AcademicData = { batches: [], programs: [], sections: [], subjects: [] }
 
+class TabErrorBoundary extends Component<
+  { name: string; children: ReactNode },
+  { error: string | null }
+> {
+  constructor(props: { name: string; children: ReactNode }) {
+    super(props)
+    this.state = { error: null }
+  }
+
+  static getDerivedStateFromError(error: unknown): { error: string } {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo): void {
+    console.error(`[${this.props.name}] render error`, error, info)
+  }
+
+  render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+          <p className="font-semibold">Something went wrong in {this.props.name}.</p>
+          <p className="mt-1 text-xs break-words">{this.state.error}</p>
+          <button
+            onClick={() => this.setState({ error: null })}
+            className="mt-3 rounded-md border border-rose-300 px-3 py-1.5 text-xs font-semibold hover:bg-rose-100"
+          >
+            Try again
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 function App(): React.JSX.Element {
   const [tab, setTab] = useState<TabId>('academic')
   const [academic, setAcademic] = useState<AcademicData>(EMPTY_ACADEMIC)
   const [students, setStudents] = useState<DbStudent[]>([])
   const [addDrop, setAddDrop] = useState<AddDropRecord[]>([])
-  const [aliases, setAliases] = useState<AddDropAlias[]>([])
   const [rooms, setRooms] = useState<Room[]>([])
+  const [rosterRevision, setRosterRevision] = useState(0)
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -40,18 +72,19 @@ function App(): React.JSX.Element {
     void (async () => {
       setLoading(true)
       try {
-        const [academicData, studentList, addDropList, aliasList, roomList] = await Promise.all([
-          window.phase2.academic.get(),
-          window.phase2.students.list(),
-          window.phase2.students.listAddDrop(),
-          window.phase2.students.listAliases(),
-          window.phase2.rooms.getAll()
-        ])
+        const [academicData, studentList, addDropList, roomList, revision] =
+          await Promise.all([
+            window.phase2.academic.get(),
+            window.phase2.students.list(),
+            window.phase2.students.listAddDrop(),
+            window.phase2.rooms.getAll(),
+            window.phase2.students.getRevision()
+          ])
         setAcademic(academicData)
         setStudents(studentList)
         setAddDrop(addDropList)
-        setAliases(aliasList)
         setRooms(roomList.map((room) => normalizeRoom(room)))
+        setRosterRevision(revision)
       } catch (err) {
         setNotice(errorMessage(err))
       } finally {
@@ -60,20 +93,28 @@ function App(): React.JSX.Element {
     })()
   }, [])
 
-  async function refreshStudents(): Promise<void> {
+  const refreshStudents = useCallback(async (): Promise<void> => {
     try {
-      const [studentList, addDropList, aliasList] = await Promise.all([
+      const [studentList, addDropList, revision] = await Promise.all([
         window.phase2.students.list(),
         window.phase2.students.listAddDrop(),
-        window.phase2.students.listAliases()
+        window.phase2.students.getRevision()
       ])
       setStudents(studentList)
       setAddDrop(addDropList)
-      setAliases(aliasList)
+      setRosterRevision(revision)
     } catch (err) {
       setNotice(errorMessage(err))
     }
-  }
+  }, [])
+
+  const handleAcademicChange = useCallback(
+    (data: AcademicData): void => {
+      setAcademic(data)
+      void refreshStudents()
+    },
+    [refreshStudents]
+  )
 
   async function refreshRooms(): Promise<void> {
     try {
@@ -113,7 +154,11 @@ function App(): React.JSX.Element {
       <header className="relative z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-5 py-3">
           <div className="flex items-center gap-3">
-            <img src={universityLogo} alt="University logo" className="h-11 w-auto object-contain" />
+            <img
+              src={universityLogo}
+              alt="University logo"
+              className="h-11 w-auto object-contain"
+            />
             <div>
               <h1 className="text-lg font-semibold tracking-tight text-slate-900">
                 University Sitting Planner
@@ -176,34 +221,41 @@ function App(): React.JSX.Element {
           ) : (
             <>
               <div className={tab === 'academic' ? '' : 'hidden'}>
-                <AcademicSetup data={academic} onChange={setAcademic} />
+                <TabErrorBoundary name="Academic Setup">
+                  <AcademicSetup data={academic} onChange={handleAcademicChange} />
+                </TabErrorBoundary>
               </div>
               <div className={tab === 'students' ? '' : 'hidden'}>
-                <StudentsTab
-                  academic={academic}
-                  students={students}
-                  addDrop={addDrop}
-                  aliases={aliases}
-                  onRefresh={() => void refreshStudents()}
-                />
+                <TabErrorBoundary name="Students & Add/Drop">
+                  <StudentsTab
+                    academic={academic}
+                    students={students}
+                    addDrop={addDrop}
+                    onRefresh={refreshStudents}
+                  />
+                </TabErrorBoundary>
               </div>
               <div className={tab === 'rooms' ? '' : 'hidden'}>
-                <RoomsTab
-                  rooms={rooms}
-                  loading={false}
-                  onSaveRoom={saveRoom}
-                  onDeleteRoom={deleteRoom}
-                  onRefresh={() => void refreshRooms()}
-                />
+                <TabErrorBoundary name="Rooms">
+                  <RoomsTab
+                    rooms={rooms}
+                    loading={false}
+                    onSaveRoom={saveRoom}
+                    onDeleteRoom={deleteRoom}
+                    onRefresh={() => void refreshRooms()}
+                  />
+                </TabErrorBoundary>
               </div>
               <div className={tab === 'schedule' ? '' : 'hidden'}>
-                <ScheduleTab
-                  academic={academic}
-                  students={students}
-                  addDrop={addDrop}
-                  aliases={aliases}
-                  rooms={rooms}
-                />
+                <TabErrorBoundary name="Date Sheet & Seating">
+                  <ScheduleTab
+                    academic={academic}
+                    students={students}
+                    addDrop={addDrop}
+                    rooms={rooms}
+                    rosterRevision={rosterRevision}
+                  />
+                </TabErrorBoundary>
               </div>
             </>
           )}
@@ -215,7 +267,7 @@ function App(): React.JSX.Element {
           <span>SQLite workspace</span>
           <span>
             {academic.batches.length} batches · {academic.programs.length} programs ·{' '}
-            {addDrop.length} add/drop records · {aliases.length} aliases
+            {addDrop.length} add/drop records
           </span>
         </div>
       </footer>
