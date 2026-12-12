@@ -20,7 +20,12 @@ import {
   listStudents
 } from './db/studentRepo'
 import { deleteRoom, exportRooms, getAllRooms, importRooms, saveRoom } from './db/roomRepo'
-import { getRosterRevision } from './db/database'
+import {
+  exportDatabaseTo,
+  getRosterRevision,
+  importDatabaseFrom,
+  validateDatabaseFile
+} from './db/database'
 import {
   createSession,
   deleteSession,
@@ -51,6 +56,66 @@ export function registerIpc(): void {
   ipcMain.handle('rooms:delete', async (_event, roomId: string) => deleteRoom(roomId))
   ipcMain.handle('rooms:exportJson', async (_event, roomIds?: string[]) => exportRooms(roomIds))
   ipcMain.handle('rooms:importJson', async () => importRooms())
+
+  // Full database backup/restore
+  ipcMain.handle('db:export', async () => {
+    const date = new Date().toISOString().slice(0, 10)
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: 'Export Database',
+      defaultPath: `university-seating-backup-${date}.db`,
+      filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+    })
+    if (canceled || !filePath) return { ok: false, cancelled: true }
+    try {
+      await exportDatabaseTo(filePath)
+      return { ok: true, filePath }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Database export failed.'
+      }
+    }
+  })
+
+  ipcMain.handle('db:import', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: 'Import Database',
+      properties: ['openFile'],
+      filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+    })
+    if (canceled || filePaths.length === 0) return { ok: false, cancelled: true }
+
+    const validation = validateDatabaseFile(filePaths[0])
+    if (!validation.ok) {
+      return { ok: false, error: validation.error || 'The selected file is not a valid database.' }
+    }
+    const counts = validation.counts
+    const choice = await dialog.showMessageBox({
+      type: 'warning',
+      buttons: ['Replace current data', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Import Database',
+      message: 'Replace all current data with the selected database?',
+      detail:
+        'This replaces ALL data on this computer (academic setup, students, add/drop, rooms, date sheets and seating plans). ' +
+        'A safety copy of the current database will be kept.\n\n' +
+        (counts
+          ? `Selected database: ${counts.students} students, ${counts.rooms} rooms, ${counts.sections} sections, ${counts.subjects} subjects, ${counts.addDrop} add/drop records.`
+          : '')
+    })
+    if (choice.response !== 0) return { ok: false, cancelled: true }
+
+    try {
+      const result = await importDatabaseFrom(filePaths[0])
+      return { ok: true, backupPath: result.backupPath, counts: result.counts }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Database import failed.'
+      }
+    }
+  })
 
   // Legacy student store (Phase 1 file kept for compatibility)
   ipcMain.handle('students:get', async () => getSavedStudents())

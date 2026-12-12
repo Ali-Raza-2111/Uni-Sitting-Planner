@@ -78,6 +78,10 @@ const phase2: Phase2Api = {
   },
   plan: {
     exportPdf: (html, defaultName) => ipcRenderer.invoke('plan:exportPdf', html, defaultName)
+  },
+  db: {
+    exportDatabase: () => ipcRenderer.invoke('db:export'),
+    importDatabase: () => ipcRenderer.invoke('db:import')
   }
 }
 

@@ -1,6 +1,17 @@
 import { memo, useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
-import { AlertCircle, CheckCircle2, FileSpreadsheet, Search, Trash2, X } from 'lucide-react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  Download,
+  FileSpreadsheet,
+  Search,
+  Trash2,
+  Upload,
+  X
+} from 'lucide-react'
 import type {
   AcademicData,
   AddDropRecord,
@@ -18,7 +29,7 @@ interface Props {
   onRefresh: () => void
 }
 
-type SubTab = 'records' | 'adddrop' | 'master'
+type SubTab = 'records' | 'adddrop' | 'master' | 'backup'
 
 const inputClass =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-900'
@@ -57,7 +68,8 @@ function StudentsTab({
   const tabs: Array<{ id: SubTab; label: string }> = [
     { id: 'records', label: 'Records' },
     { id: 'adddrop', label: 'Add / Drop' },
-    { id: 'master', label: 'Master Import' }
+    { id: 'master', label: 'Excel Import' },
+    { id: 'backup', label: 'Database Backup' }
   ]
 
   return (
@@ -96,6 +108,113 @@ function StudentsTab({
       {tab === 'records' && (
         <Records academic={academic} students={students} addDrop={addDrop} onRefresh={onRefresh} />
       )}
+      {tab === 'backup' && <DatabaseBackup />}
+    </div>
+  )
+}
+
+function DatabaseBackup(): React.JSX.Element {
+  const [busy, setBusy] = useState<'export' | 'import' | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function exportDatabase(): Promise<void> {
+    setBusy('export')
+    setMessage(null)
+    setError(null)
+    try {
+      const result = await window.phase2.db.exportDatabase()
+      if (result.cancelled) return
+      if (!result.ok) {
+        setError(result.error || 'Database export failed.')
+        return
+      }
+      setMessage(`Database exported to: ${result.filePath}`)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function importDatabase(): Promise<void> {
+    setBusy('import')
+    setMessage(null)
+    setError(null)
+    try {
+      const result = await window.phase2.db.importDatabase()
+      if (result.cancelled) return
+      if (!result.ok) {
+        setError(result.error || 'Database import failed.')
+        return
+      }
+      const counts = result.counts
+      setMessage(
+        'Database imported successfully.' +
+          (counts
+            ? ` ${counts.students} students, ${counts.rooms} rooms, ${counts.sections} sections, ${counts.subjects} subjects, ${counts.addDrop} add/drop records.`
+            : '') +
+          ' Reloading…'
+      )
+      window.setTimeout(() => window.location.reload(), 900)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex items-center gap-2">
+          <Database size={18} className="text-blue-900" />
+          <h3 className="text-sm font-semibold text-slate-900">Database Backup &amp; Restore</h3>
+        </div>
+        <p className="mt-2 text-xs text-slate-600">
+          Export the full database to a single <span className="font-semibold">.db</span> file
+          (academic setup, students, add/drop records, rooms, date sheets and seating plans). Copy
+          it to a USB drive and import it on another computer running this software.
+        </p>
+
+        <div className="mt-4 flex flex-wrap gap-3">
+          <button
+            onClick={() => void exportDatabase()}
+            disabled={busy !== null}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Download size={16} />
+            {busy === 'export' ? 'Exporting…' : 'Export Database'}
+          </button>
+          <button
+            onClick={() => void importDatabase()}
+            disabled={busy !== null}
+            className="inline-flex items-center gap-2 rounded-lg border border-blue-900 px-4 py-2 text-sm font-semibold text-blue-900 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Upload size={16} />
+            {busy === 'import' ? 'Importing…' : 'Import Database'}
+          </button>
+        </div>
+
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+          <span>
+            <span className="font-semibold">Import replaces all current data on this computer.</span>{' '}
+            A safety copy of the current database is saved automatically before restoring.
+          </span>
+        </div>
+
+        {error && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" /> {error}
+          </div>
+        )}
+        {message && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            <CheckCircle2 size={14} className="mt-0.5 shrink-0" /> {message}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

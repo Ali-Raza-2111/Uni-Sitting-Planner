@@ -253,6 +253,34 @@ export interface PdfExportResult {
   error?: string
 }
 
+export interface DatabaseCounts {
+  batches: number
+  programs: number
+  sections: number
+  subjects: number
+  students: number
+  addDrop: number
+  rooms: number
+  sessions: number
+  slots: number
+  allocations: number
+}
+
+export interface DatabaseExportResult {
+  ok: boolean
+  cancelled?: boolean
+  filePath?: string
+  error?: string
+}
+
+export interface DatabaseImportResult {
+  ok: boolean
+  cancelled?: boolean
+  backupPath?: string
+  counts?: DatabaseCounts
+  error?: string
+}
+
 export interface Phase2Api {
   academic: {
     get: () => Promise<AcademicData>
@@ -323,5 +351,9 @@ export interface Phase2Api {
   }
   plan: {
     exportPdf: (html: string, defaultName: string) => Promise<PdfExportResult>
+  }
+  db: {
+    exportDatabase: () => Promise<DatabaseExportResult>
+    importDatabase: () => Promise<DatabaseImportResult>
   }
 }

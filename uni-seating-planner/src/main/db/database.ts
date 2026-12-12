@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { existsSync } from 'fs'
-import { readFile } from 'fs/promises'
+import { copyFile, readFile, rm } from 'fs/promises'
 import path from 'path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Room } from '../../shared/types/room'
@@ -285,14 +285,30 @@ export function bumpRosterRevision(database: DatabaseSync = getDb()): number {
   return next
 }
 
+export function getDatabasePath(): string {
+  return path.join(app.getPath('userData'), 'university_seating.db')
+}
+
 export async function initDatabase(): Promise<DatabaseSync> {
   if (db) return db
-  const dbPath = path.join(app.getPath('userData'), 'university_seating.db')
-  db = new DatabaseSync(dbPath)
-  db.exec(SCHEMA)
-  migrateRosterSchema(db)
-  await migratePhase1Rooms(db)
-  return db
+  const dbPath = getDatabasePath()
+  let opening: DatabaseSync | null = null
+  try {
+    opening = new DatabaseSync(dbPath)
+    db = opening
+    opening.exec(SCHEMA)
+    migrateRosterSchema(opening)
+    await migratePhase1Rooms(opening)
+    return opening
+  } catch (err) {
+    try {
+      opening?.close()
+    } catch {
+      // Ignore close errors while handling the original failure.
+    }
+    db = null
+    throw err
+  }
 }
 
 export function closeDatabase(): void {
@@ -300,4 +316,165 @@ export function closeDatabase(): void {
     db.close()
     db = null
   }
+}
+
+const REQUIRED_TABLES = [
+  'meta',
+  'batches',
+  'programs',
+  'sections',
+  'subjects',
+  'students',
+  'add_drop_records',
+  'rooms',
+  'exam_sessions',
+  'exam_slots',
+  'slot_allocations'
+] as const
+
+export interface DatabaseCounts {
+  batches: number
+  programs: number
+  sections: number
+  subjects: number
+  students: number
+  addDrop: number
+  rooms: number
+  sessions: number
+  slots: number
+  allocations: number
+}
+
+export interface DatabaseValidation {
+  ok: boolean
+  error?: string
+  counts?: DatabaseCounts
+}
+
+/**
+ * Validates that a file is a SQLite database created by this app.
+ * Opens the file read-only when possible so it is not modified.
+ */
+export function validateDatabaseFile(filePath: string): DatabaseValidation {
+  let candidate: DatabaseSync | null = null
+  try {
+    try {
+      candidate = new DatabaseSync(filePath, { readOnly: true })
+    } catch {
+      // Fall back to a normal open (some filesystems cannot open WAL read-only).
+      candidate = new DatabaseSync(filePath)
+    }
+    const tables = new Set(
+      (
+        candidate
+          .prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+          .all() as Array<{ name?: unknown }>
+      ).map((row) => String(row.name ?? ''))
+    )
+    const missing = REQUIRED_TABLES.filter((table) => !tables.has(table))
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        error: `This file is not a compatible University Sitting Planner database (missing: ${missing.join(', ')}).`
+      }
+    }
+    const count = (table: string): number => {
+      const row = candidate!.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as
+        { n?: number } | undefined
+      return Number(row?.n ?? 0) || 0
+    }
+    return {
+      ok: true,
+      counts: {
+        batches: count('batches'),
+        programs: count('programs'),
+        sections: count('sections'),
+        subjects: count('subjects'),
+        students: count('students'),
+        addDrop: count('add_drop_records'),
+        rooms: count('rooms'),
+        sessions: count('exam_sessions'),
+        slots: count('exam_slots'),
+        allocations: count('slot_allocations')
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Could not read the selected database: ${err instanceof Error ? err.message : String(err)}`
+    }
+  } finally {
+    try {
+      candidate?.close()
+    } catch {
+      // Ignore close errors on invalid files.
+    }
+  }
+}
+
+/** Writes a consistent snapshot of the live database to the given path. */
+export async function exportDatabaseTo(filePath: string): Promise<void> {
+  if (path.resolve(filePath) === path.resolve(getDatabasePath())) {
+    throw new Error('Choose a different location — this is the app’s active database file.')
+  }
+  const database = getDb()
+  // Ensure the snapshot includes everything (WAL journal mode is used).
+  database.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  await rm(filePath, { force: true })
+  const escaped = filePath.replace(/'/g, "''")
+  database.exec(`VACUUM INTO '${escaped}'`)
+}
+
+export interface ImportDatabaseResult {
+  backupPath: string
+  counts: DatabaseCounts
+}
+
+/**
+ * Replaces the app database with the given file.
+ * Keeps a copy of the current database next to it before replacing (safety).
+ */
+export async function importDatabaseFrom(filePath: string): Promise<ImportDatabaseResult> {
+  const validation = validateDatabaseFile(filePath)
+  if (!validation.ok || !validation.counts) {
+    throw new Error(validation.error || 'The selected file is not a valid database.')
+  }
+
+  const dbPath = getDatabasePath()
+  if (path.resolve(filePath) === path.resolve(dbPath)) {
+    throw new Error('The selected file is the app’s current database. Choose a backup file instead.')
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupPath = `${dbPath.replace(/\.db$/i, '')}.before-restore-${stamp}.db`
+
+  // Flush WAL, close the live connection, then snapshot it for rollback.
+  if (db) {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    closeDatabase()
+  }
+  if (existsSync(dbPath)) {
+    await copyFile(dbPath, backupPath)
+  }
+
+  try {
+    await copyFile(filePath, dbPath)
+    await rm(`${dbPath}-wal`, { force: true })
+    await rm(`${dbPath}-shm`, { force: true })
+    await initDatabase()
+  } catch (err) {
+    // Restore the pre-import database if replacing failed.
+    try {
+      if (existsSync(backupPath)) {
+        await copyFile(backupPath, dbPath)
+        await rm(`${dbPath}-wal`, { force: true })
+        await rm(`${dbPath}-shm`, { force: true })
+      }
+    } catch {
+      // Ignore rollback errors; the original error is more useful.
+    }
+    await initDatabase().catch(() => undefined)
+    throw err
+  }
+
+  return { backupPath, counts: validation.counts }
 }
