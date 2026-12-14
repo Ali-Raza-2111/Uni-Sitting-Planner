@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useMemo, useState } from 'react'
+import { Component, useCallback, useEffect, useState } from 'react'
 import type { ErrorInfo, ReactNode } from 'react'
 import { Database, GraduationCap, LayoutGrid, Users } from 'lucide-react'
 import universityLogo from './assets/university-logo.png'
@@ -135,8 +135,6 @@ function App(): React.JSX.Element {
     setRooms(list.map((item) => normalizeRoom(item)))
   }
 
-  const classCount = useMemo(() => academic.sections.length, [academic.sections])
-  const studentCount = students.length
 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
@@ -160,10 +158,10 @@ function App(): React.JSX.Element {
               className="h-11 w-auto object-contain"
             />
             <div>
-              <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+              <h1 className="text-xl font-semibold tracking-tight text-slate-900">
                 University Sitting Planner
               </h1>
-              <p className="text-xs text-slate-500">Academic registry and exam seating</p>
+              <p className="text-sm text-slate-500">Academic registry and exam seating</p>
             </div>
           </div>
 
@@ -175,28 +173,19 @@ function App(): React.JSX.Element {
                 <button
                   key={item.id}
                   onClick={() => setTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-semibold transition ${
                     active
                       ? 'bg-blue-900 text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
-                  <Icon size={13} />
+                  <Icon size={15} />
                   {item.label}
                 </button>
               )
             })}
           </nav>
 
-          <div className="hidden min-w-[180px] text-right text-[11px] text-slate-500 md:block">
-            <p>
-              <span className="font-semibold text-slate-700">{studentCount}</span> students
-            </p>
-            <p>
-              <span className="font-semibold text-slate-700">{classCount}</span> classes ·{' '}
-              <span className="font-semibold text-slate-700">{rooms.length}</span> rooms
-            </p>
-          </div>
         </div>
       </header>
 
@@ -261,16 +250,6 @@ function App(): React.JSX.Element {
           )}
         </div>
       </main>
-
-      <footer className="relative z-10 border-t border-slate-200 bg-white px-5 py-2">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4 text-[11px] text-slate-500">
-          <span>SQLite workspace</span>
-          <span>
-            {academic.batches.length} batches · {academic.programs.length} programs ·{' '}
-            {addDrop.length} add/drop records
-          </span>
-        </div>
-      </footer>
     </div>
   )
 }

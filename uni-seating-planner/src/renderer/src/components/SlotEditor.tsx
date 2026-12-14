@@ -258,7 +258,7 @@ export default function SlotEditor({
         <div className="rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
             <h3 className="text-sm font-semibold text-slate-900">Classes</h3>
-            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
               {draft.classes.length} selected
             </span>
             <div className="relative ml-auto min-w-[200px]">
@@ -311,7 +311,7 @@ export default function SlotEditor({
                       </td>
                       <td className="px-2 py-1.5 align-top">
                         <p className="font-medium text-slate-900">{section.classLabel}</p>
-                        <p className="text-[10px] text-slate-500">
+                        <p className="text-[12px] text-slate-500">
                           {batch?.batchCode ?? '—'} · Section {section.sectionName}
                         </p>
                       </td>
@@ -372,7 +372,7 @@ export default function SlotEditor({
           <div className="rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
               <h3 className="text-sm font-semibold text-slate-900">Rooms</h3>
-              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                 {draft.roomIds.length} selected
               </span>
             </div>
@@ -398,7 +398,7 @@ export default function SlotEditor({
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">
                       {room.name}
                     </span>
-                    <span className="text-[11px] text-slate-500">{stats.totalCapacity} seats</span>
+                    <span className="text-xs text-slate-500">{stats.totalCapacity} seats</span>
                   </label>
                 )
               })}
@@ -445,7 +445,7 @@ export default function SlotEditor({
                 {draft.classes.map((cls) => (
                   <span
                     key={cls.sectionId}
-                    className="rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200"
+                    className="rounded-md bg-white px-2 py-0.5 text-[12px] font-medium text-slate-700 ring-1 ring-slate-200"
                   >
                     {cls.classLabel} · G{cls.paperGroup} · {counts.get(cls.sectionId) ?? 0}
                   </span>
@@ -453,7 +453,7 @@ export default function SlotEditor({
               </div>
             )}
             {duplicateRegs.length > 0 && (
-              <div className="mt-3 rounded-md border border-amber-200 bg-white px-2.5 py-2 text-[11px] text-amber-800">
+              <div className="mt-3 rounded-md border border-amber-200 bg-white px-2.5 py-2 text-xs text-amber-800">
                 <span className="font-semibold">{duplicateRegs.length} student(s)</span> appear in
                 more than one class in this slot: {duplicateRegs.slice(0, 5).join(', ')}
                 {duplicateRegs.length > 5 ? '…' : ''}
@@ -462,7 +462,7 @@ export default function SlotEditor({
           </div>
 
           {saved && (
-            <p className="text-right text-[11px] text-slate-500">
+            <p className="text-right text-xs text-slate-500">
               Editing an existing slot replaces its generated seating.
             </p>
           )}

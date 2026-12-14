@@ -1,6 +1,6 @@
 import type { RoomSeating, SeatAssignment, SlotAllocation } from '@shared/types/phase2'
 import type { RoomSection, ZoneType } from '@shared/types/room'
-import { formatLongDate, formatShortDate } from '@shared/utils/phase2'
+import { formatLongDate } from '@shared/utils/phase2'
 
 export interface OfficialPdfOptions {
   markRepeat?: boolean
@@ -22,7 +22,7 @@ function uniqueLabels(labels: string[]): string[] {
 function joinAnd(labels: string[]): string {
   if (labels.length === 0) return ''
   if (labels.length === 1) return labels[0]
-  return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+  return `${labels.slice(0, -1).join(', ')} & ${labels[labels.length - 1]}`
 }
 
 function roomClasses(room: RoomSeating, allocation: SlotAllocation): string[] {
@@ -39,9 +39,8 @@ function roomClasses(room: RoomSeating, allocation: SlotAllocation): string[] {
 function directive(room: RoomSeating, allocation: SlotAllocation): string {
   const classes = roomClasses(room, allocation)
   const list = joinAnd(classes) || 'Students'
-  return `Students of ${escapeHtml(list)} Semesters are directed to sit in ${escapeHtml(
-    room.roomName
-  )} according to the given seating plan.`
+  // Match reference: "Students of   <classes> Semesters are directed to sit in <room> according to the given seating plan."
+  return `<span class="dir-normal">Students of </span><span class="dir-bold">&nbsp;&nbsp;${escapeHtml(list)} Semesters </span><span class="dir-normal">are directed to sit in </span><span class="dir-bold">${escapeHtml(room.roomName)}</span><span class="dir-normal"> according to the given seating plan.</span>`
 }
 
 function seatText(seat: SeatAssignment | undefined, markRepeat: boolean): string {
@@ -64,18 +63,19 @@ function dynamicZone(
   if (!seats.some((seat) => seat.student)) return ''
 
   const labels = uniqueLabels(
-    seats
-      .filter((seat) => seat.student)
-      .map((seat) => seat.student?.classLabel ?? '')
+    seats.filter((seat) => seat.student).map((seat) => seat.student?.classLabel ?? '')
   )
   const columns = Math.max(1, Math.floor(config.columns))
   const rows = Math.max(1, Math.floor(config.rows))
   const byId = new Map(seats.map((seat) => [seat.seatId, seat]))
 
   const widths = Array.from({ length: columns })
-    .map(() => `<col style="width:${(90 / columns).toFixed(2)}%"><col style="width:${(
-      10 / columns
-    ).toFixed(2)}%">`)
+    .map(
+      () =>
+        `<col style="width:${(84 / columns).toFixed(2)}%"><col style="width:${(
+          16 / columns
+        ).toFixed(2)}%">`
+    )
     .join('')
 
   const body: string[] = []
@@ -84,16 +84,17 @@ function dynamicZone(
     const regsRow: string[] = []
     for (let col = 1; col <= columns; col++) {
       labelsRow.push('<td class="onchair">On-Chair</td><td class="spacer"></td>')
-      const seat = byId.get(`S${section.sectionIndex}-${
-        zone === 'frontDynamic' ? 'FRONT' : 'BACK'
-      }-R${row}-C${col}`)
+      const seat = byId.get(
+        `S${section.sectionIndex}-${zone === 'frontDynamic' ? 'FRONT' : 'BACK'}-R${row}-C${col}`
+      )
       regsRow.push(`<td class="seat">${seatText(seat, markRepeat)}</td><td class="spacer"></td>`)
     }
     body.push(`<tr>${labelsRow.join('')}</tr><tr>${regsRow.join('')}</tr>`)
   }
 
+  const classLabel = labels.join(' / ')
   return `<table class="zone-table"><colgroup>${widths}</colgroup>
-    <tr><td class="zone-class" colspan="${columns * 2}">${escapeHtml(labels.join(' · '))}</td></tr>
+    ${classLabel ? `<tr><td class="zone-class" colspan="${columns * 2}">${escapeHtml(classLabel)}</td></tr>` : ''}
     ${body.join('')}
   </table>`
 }
@@ -121,7 +122,7 @@ function fixedGrid(room: RoomSeating, markRepeat: boolean): string {
       if (sectionIndex < sections.length - 1) {
         cells.push(
           row === 1
-            ? `<td class="aisle" rowspan="${rows}">AISLE</td>`
+            ? `<td class="aisle" rowspan="${rows}"><span class="aisle-text">AISLE</span></td>`
             : ''
         )
       }
@@ -144,10 +145,9 @@ function fixedGrid(room: RoomSeating, markRepeat: boolean): string {
           )
           .map((seat) => seat.student?.classLabel ?? '')
       )
+      const shown = uniqueLabels(labels)
       header.push(
-        `<th class="${labels.length > 1 ? 'multi' : ''}">${
-          labels.length > 0 ? escapeHtml(labels.join(' / ')) : '&nbsp;'
-        }</th>`
+        `<th class="${shown.length > 1 ? 'multi' : ''}">${shown.length > 0 ? escapeHtml(shown.join(' / ')) : '&nbsp;'}</th>`
       )
     }
     if (sectionIndex < sections.length - 1) {
@@ -162,49 +162,116 @@ function fixedGrid(room: RoomSeating, markRepeat: boolean): string {
 }
 
 function footer(room: RoomSeating, allocation: SlotAllocation): string {
+  const total = room.classCounts.reduce((sum, item) => sum + item.count, 0)
   const counts = room.classCounts
     .map(
       (item) =>
-        `<tr><td class="count-label">${escapeHtml(item.classLabel)}</td><td class="count-num">${
-          item.count
-        }</td></tr>`
+        `<span class="count-item"><span class="count-name">${escapeHtml(item.classLabel)}</span><span class="count-num">${item.count}</span></span>`
     )
     .join('')
-  const total = room.classCounts.reduce((sum, item) => sum + item.count, 0)
 
-  return `<table class="footer-table">
-    <tr>
-      <td class="footer-left">
-        <div class="footer-line"><span class="footer-key">Date:-</span> ${formatShortDate(
-          allocation.examDate
-        )}</div>
-        <div class="footer-line"><span class="footer-key">Time:-</span> ${escapeHtml(
-          allocation.timeSlot
-        )}</div>
-        <table class="count-table">
-          ${counts}
-          <tr class="total-row"><td class="count-label">Total</td><td class="count-num">${total}</td></tr>
-        </table>
-      </td>
-      <td class="footer-right">
-        <div class="footer-line">No.of Answer Books provided: <span class="fill-line"></span></div>
-        <div class="footer-line">No.of Answer Books unused: <span class="fill-line"></span></div>
-        <div class="footer-line">Sr. No. of unused Answer Books: <span class="fill-line"></span></div>
-        <div class="footer-line footer-invigilator">Invigilator Name: <span class="fill-line short"></span> <span class="footer-key">Signature:</span> <span class="fill-line short"></span></div>
-      </td>
-    </tr>
-  </table>`
+  return `<div class="footer">
+    <div class="footer-top">
+      <div class="footer-left">
+        <div class="meta-row"><span class="meta-key">Date:-</span><span class="meta-val">${escapeHtml(formatLongDate(allocation.examDate))}</span></div>
+        <div class="meta-row"><span class="meta-key">Time:-</span><span class="meta-val">${escapeHtml(allocation.timeSlot)}</span></div>
+      </div>
+      <div class="footer-answer">
+        <div>No.of Answer Books provided __________________</div>
+        <div>No.of Answer Books unused ____________________</div>
+        <div>Sr. No. of unused Answer Books: ________________________________</div>
+      </div>
+    </div>
+    <div class="count-row">${counts}<span class="count-item total-item"><span class="count-name">Total</span><span class="count-num">${total}</span></span></div>
+    <div class="sign-row">
+      <span>Invigilator Name: ________________________________________</span>
+      <span>Signature: ____________________</span>
+    </div>
+  </div>`
 }
 
-function scaleFor(room: RoomSeating): number {
-  let lines = 4
-  for (const section of room.room.sections ?? []) {
-    if (section.fixed?.enabled) lines += Math.max(0, section.fixed.rows)
-    if (section.frontDynamic?.enabled) lines += Math.max(0, section.frontDynamic.rows) * 2 + 1
-    if (section.backDynamic?.enabled) lines += Math.max(0, section.backDynamic.rows) * 2 + 1
+interface PageLayout {
+  rowHeight: number
+  seatFont: number
+  headFont: number
+  zoom: number
+}
+
+const PAGE_CONTENT_WIDTH_MM = 192
+const PAGE_OVERHEAD_MM = 78
+const FIXED_HEADER_MM = 6
+const DYNAMIC_HEADER_MM = 7
+const MIN_ROW_HEIGHT_MM = 3.8
+const MAX_ROW_HEIGHT_MM = 18
+const CHAR_WIDTH_EM = 0.56
+const PT_TO_MM = 0.3528
+
+function seatFontFor(maxRegLength: number, cellWidthMm: number): number {
+  const usable = Math.max(2, cellWidthMm - 3)
+  return usable / (maxRegLength * CHAR_WIDTH_EM * PT_TO_MM)
+}
+
+function layoutFor(room: RoomSeating): PageLayout {
+  const sections = room.room.sections ?? []
+  let fixedRows = 0
+  let fixedColumns = 0
+  let fixedTables = 0
+  let fixedAisles = 0
+  let dynamicRows = 0
+  let dynamicTables = 0
+  let maxDynamicColumns = 0
+
+  const hasStudents = (sectionIndex: number, zone: 'frontDynamic' | 'backDynamic'): boolean =>
+    room.seats.some(
+      (seat) => seat.sectionIndex === sectionIndex && seat.zone === zone && seat.student
+    )
+
+  for (const section of sections) {
+    if (section.fixed?.enabled && section.fixed.columns > 0 && section.fixed.rows > 0) {
+      fixedRows = Math.max(fixedRows, section.fixed.rows)
+      fixedColumns += section.fixed.columns
+      fixedTables = 1
+      fixedAisles += 1
+    }
+    for (const zone of ['frontDynamic', 'backDynamic'] as const) {
+      const config = section[zone]
+      if (!config?.enabled || config.rows <= 0 || config.columns <= 0) continue
+      if (!hasStudents(section.sectionIndex, zone)) continue
+      dynamicRows += config.rows
+      dynamicTables += 1
+      maxDynamicColumns = Math.max(maxDynamicColumns, config.columns)
+    }
   }
-  if (lines <= 30) return 1
-  return Math.max(0.52, 30 / lines)
+  fixedAisles = Math.max(0, fixedAisles - 1)
+
+  const rowUnits = fixedRows + dynamicRows * 1.6
+  const availableRows =
+    246 - PAGE_OVERHEAD_MM - (fixedTables ? FIXED_HEADER_MM : 0) - dynamicTables * DYNAMIC_HEADER_MM
+  const rawRowHeight = rowUnits > 0 ? availableRows / rowUnits : MAX_ROW_HEIGHT_MM
+  const zoom =
+    rawRowHeight < MIN_ROW_HEIGHT_MM ? Math.max(0.4, rawRowHeight / MIN_ROW_HEIGHT_MM) : 1
+  const rowHeight = Math.min(MAX_ROW_HEIGHT_MM, Math.max(MIN_ROW_HEIGHT_MM, rawRowHeight))
+
+  const maxRegLength = Math.max(
+    10,
+    ...room.seats.filter((seat) => seat.student).map((seat) => seat.student?.regNo.length ?? 0)
+  )
+  let widthLimit = 13
+  if (fixedColumns > 0) {
+    const tableWidth = PAGE_CONTENT_WIDTH_MM - fixedAisles * (PAGE_CONTENT_WIDTH_MM * 0.05)
+    widthLimit = Math.min(widthLimit, seatFontFor(maxRegLength, tableWidth / fixedColumns))
+  }
+  if (maxDynamicColumns > 0) {
+    widthLimit = Math.min(
+      widthLimit,
+      seatFontFor(maxRegLength, (PAGE_CONTENT_WIDTH_MM * 0.84) / maxDynamicColumns)
+    )
+  }
+
+  const visualFont = Math.min(widthLimit, rowHeight * 1.7)
+  const seatFont = Math.min(13, Math.max(4, visualFont)) / zoom
+  const headFont = Math.min(10.5, Math.max(5.5, seatFont * 0.92))
+  return { rowHeight, seatFont, headFont, zoom }
 }
 
 function roomPage(
@@ -214,64 +281,76 @@ function roomPage(
 ): string {
   if (room.assignedCount === 0) return ''
   const markRepeat = options.markRepeat === true
-  const zoom = scaleFor(room)
+  const layout = layoutFor(room)
   const front = (room.room.sections ?? [])
     .map((section) => dynamicZone(room, section, 'frontDynamic', markRepeat))
     .join('')
   const back = (room.room.sections ?? [])
     .map((section) => dynamicZone(room, section, 'backDynamic', markRepeat))
     .join('')
+  const style = [
+    `--row-h:${layout.rowHeight.toFixed(2)}mm`,
+    `--seat-font:${layout.seatFont.toFixed(2)}pt`,
+    `--head-font:${layout.headFont.toFixed(2)}pt`,
+    layout.zoom < 1 ? `--zoom:${layout.zoom.toFixed(3)}` : '',
+    layout.zoom < 1 ? `zoom:${layout.zoom.toFixed(3)}` : ''
+  ]
+    .filter(Boolean)
+    .join(';')
 
-  return `<section class="page" style="zoom:${zoom.toFixed(3)}">
+  return `<section class="page" style="${style}">
     <p class="directive">${directive(room, allocation)}</p>
-    <h1 class="title">Seating Plan for ${escapeHtml(room.roomName)} (${formatLongDate(
-      allocation.examDate
-    )})</h1>
+    <h1 class="title">Seating Plan for ${escapeHtml(room.roomName)}  (${escapeHtml(formatLongDate(allocation.examDate))})</h1>
     <p class="front">Front</p>
-    ${front}
-    ${fixedGrid(room, markRepeat)}
-    ${back}
+    <div class="seating-body">
+      ${front}
+      ${fixedGrid(room, markRepeat)}
+      ${back}
+    </div>
     ${footer(room, allocation)}
   </section>`
 }
 
 const STYLES = `
-@page { size: A4 landscape; margin: 10mm 10mm 8mm; }
+@page { size: 8.5in 11in; margin: 11mm 12mm 8mm 12mm; }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: #ffffff; color: #000000; font-family: Arial, Helvetica, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.page { width: 100%; page-break-after: always; break-after: page; }
+html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: 'Times New Roman', Times, serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { --row-h: 10mm; --seat-font: 9pt; --head-font: 7.5pt; width: calc(100% / var(--zoom, 1)); height: calc(246mm / var(--zoom, 1)); max-height: calc(246mm / var(--zoom, 1)); min-height: calc(246mm / var(--zoom, 1)); page-break-after: always; break-after: page; break-inside: avoid; display: flex; flex-direction: column; padding: 0 2mm; overflow: hidden; }
 .page:last-child { page-break-after: auto; break-after: auto; }
-.directive { margin: 0 0 2.4mm; text-align: center; font-size: 10.5pt; line-height: 1.25; color: #000; }
-.title { margin: 0 0 2mm; text-align: center; font-size: 13pt; font-weight: 700; text-decoration: underline; color: #000; }
-.front { margin: 1.2mm 0 1mm; text-align: center; font-size: 12pt; font-weight: 700; text-decoration: underline; color: #000; }
-.zone-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 1.6mm; }
-.zone-table td { height: 4.6mm; padding: 0; vertical-align: middle; text-align: center; }
-.zone-table td.zone-class { height: 4.6mm; border: 0.7pt solid #000; text-align: center; font-family: Arial, Helvetica, sans-serif; font-size: 10pt; font-weight: 700; text-decoration: underline; background: #d9d9d9; }
-.zone-table td.onchair { font-family: Arial, Helvetica, sans-serif; font-size: 7.2pt; font-weight: 700; text-decoration: underline; border: none; }
-.zone-table td.seat { border: 0.7pt solid #000; font-family: 'Times New Roman', Times, serif; font-size: 9pt; white-space: nowrap; }
-.zone-table td.spacer { border: none; }
-.fixed-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0.6mm 0 1.6mm; }
-.fixed-table th, .fixed-table td { border: 0.7pt solid #000; height: 4.9mm; padding: 0 0.5mm; text-align: center; vertical-align: middle; color: #000; }
-.fixed-table th { font-family: Arial, Helvetica, sans-serif; font-size: 8pt; font-weight: 700; line-height: 1.05; background: #d9d9d9; }
-.fixed-table th.multi { font-size: 6.6pt; }
-.fixed-table td { font-family: 'Times New Roman', Times, serif; font-size: 7.2pt; white-space: nowrap; }
-.fixed-table th.aisle { width: 5%; padding: 0; }
-.fixed-table td.aisle { width: 5%; padding: 0; font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; font-weight: 700; writing-mode: vertical-rl; text-orientation: mixed; }
-.footer-table { width: 100%; border-collapse: collapse; margin-top: 3mm; }
-.footer-table > tbody > tr > td { vertical-align: top; padding: 0; }
-.footer-left { width: 46%; font-size: 10pt; }
-.footer-right { width: 54%; font-size: 9.4pt; padding-left: 5mm !important; }
-.footer-line { margin: 0 0 2.6mm; line-height: 1.25; white-space: nowrap; }
-.footer-key { font-weight: 700; }
-.fill-line { display: inline-block; min-width: 42mm; border-bottom: 0.7pt solid #000; height: 3.4mm; vertical-align: bottom; }
-.fill-line.short { min-width: 28mm; }
-.count-table { border-collapse: collapse; margin-top: 1mm; min-width: 58mm; }
-.count-table td { padding: 0.5mm 3mm 0.5mm 0; font-size: 9.6pt; }
-.count-label { text-align: left; }
-.count-num { text-align: left; width: 14mm; }
-.total-row td { font-weight: 700; }
-.footer-invigilator { margin-top: 1mm; }
-sup { font-size: 6pt; }
+.directive { margin: 2mm 0 2mm; text-align: center; font-size: 11pt; line-height: 1.25; color: #000; overflow-wrap: anywhere; }
+.dir-normal { font-family: 'Times New Roman', Times, serif; font-weight: 700; }
+.dir-bold { font-family: 'Times New Roman', Times, serif; font-weight: 700; }
+.title { margin: 0 0 1.5mm; text-align: center; font-size: 13pt; font-weight: 700; font-family: 'Times New Roman', Times, serif; color: #000; }
+.front { margin: 1mm 0 1.5mm; text-align: center; font-size: 13pt; font-weight: 700; font-family: 'Times New Roman', Times, serif; color: #000; }
+.seating-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.zone-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 1.5mm; }
+.zone-table td { padding: 0; vertical-align: middle; text-align: center; }
+.zone-table td.zone-class { border: none; text-align: center; font-family: 'Times New Roman', Times, serif; font-weight: 700; height: 5mm; font-size: calc(var(--head-font) + 1.2pt); line-height: 1.1; padding-bottom: 0.8mm; }
+.zone-table td.onchair { font-family: 'Times New Roman', Times, serif; font-weight: 700; border: none; height: calc(var(--row-h) * 0.5); font-size: calc(var(--seat-font) * 0.72); vertical-align: bottom; padding-bottom: 0.4mm; }
+.zone-table td.seat { border: 0.6pt solid #000; font-family: 'Times New Roman', Times, serif; white-space: nowrap; height: var(--row-h); font-size: var(--seat-font); padding: 0 1mm; }
+.zone-table td.spacer { border: none; width: 3%; }
+.fixed-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 1mm 0 1.5mm; }
+.fixed-table th, .fixed-table td { border: 0.6pt solid #000; padding: 0 0.8mm; text-align: center; vertical-align: middle; color: #000; }
+.fixed-table th { font-family: 'Times New Roman', Times, serif; font-weight: 700; line-height: 1.15; background: #fff; font-size: calc(var(--head-font) + 1.2pt); overflow-wrap: anywhere; padding-top: 0.8mm; padding-bottom: 0.8mm; }
+.fixed-table td { font-family: 'Times New Roman', Times, serif; white-space: nowrap; height: var(--row-h); font-size: var(--seat-font); }
+.fixed-table th.aisle { width: 4%; padding: 0; border: none; }
+.fixed-table td.aisle { width: 4%; padding: 0; border: none; font-family: 'Times New Roman', Times, serif; font-size: calc(var(--head-font) + 1.5pt); font-weight: 700; }
+.aisle-text { display: inline-block; transform: rotate(180deg); writing-mode: vertical-rl; white-space: nowrap; letter-spacing: 0.5px; }
+.fixed-table th.multi { font-size: calc(var(--head-font) + 0.3pt); }
+.footer { margin-top: auto; padding-top: 0.8mm; font-size: 8pt; line-height: 1.15; break-inside: avoid; }
+.footer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6mm; margin-bottom: 1mm; }
+.footer-left { min-width: 52mm; }
+.meta-row { display: flex; gap: 2mm; margin-bottom: 0.5mm; font-size: 9.5pt; }
+.meta-key { font-weight: 700; min-width: 10mm; }
+.meta-val { font-weight: 400; }
+.footer-answer { font-size: 8pt; line-height: 1.7; text-align: left; min-width: 78mm; }
+.count-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 1mm 5mm; font-size: 9.5pt; margin: 0.5mm 0 1mm; }
+.count-item { white-space: nowrap; }
+.count-name { margin-right: 2mm; }
+.count-num { font-weight: 700; }
+.total-item .count-name { font-weight: 700; }
+.sign-row { display: flex; justify-content: space-between; gap: 8mm; font-size: 8pt; margin-top: 0.5mm; white-space: nowrap; }
+sup { font-size: 60%; }
 `
 
 export function buildOfficialPdfHtml(
@@ -279,9 +358,7 @@ export function buildOfficialPdfHtml(
   options: OfficialPdfOptions = {}
 ): string {
   const pages = allocations
-    .flatMap((allocation) =>
-      allocation.rooms.map((room) => roomPage(room, allocation, options))
-    )
+    .flatMap((allocation) => allocation.rooms.map((room) => roomPage(room, allocation, options)))
     .filter(Boolean)
     .join('')
 

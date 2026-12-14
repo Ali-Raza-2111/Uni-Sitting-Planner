@@ -817,7 +817,7 @@ function MasterImport({
                         <td className="px-3 py-1.5 text-slate-700">{row.name}</td>
                         <td className="px-3 py-1.5">
                           {isImported ? (
-                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[12px] font-medium text-emerald-700 ring-1 ring-emerald-200">
                               Imported
                             </span>
                           ) : (
@@ -833,7 +833,7 @@ function MasterImport({
                 <p className="px-4 py-8 text-center text-xs text-slate-500">No matching rows.</p>
               )}
               {filtered.length > 800 && (
-                <p className="px-4 py-2 text-center text-[11px] text-slate-500">
+                <p className="px-4 py-2 text-center text-xs text-slate-500">
                   Showing first 800 of {filtered.length} rows.
                 </p>
               )}
@@ -976,6 +976,8 @@ function AddDropImport({
   const [previewPage, setPreviewPage] = useState(0)
   const [importing, setImporting] = useState(false)
   const [warnings, setWarnings] = useState<string[]>([])
+  const [pendingDelete, setPendingDelete] = useState<AddDropRecord | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const addDropCounts = useMemo(
     () => ({
@@ -1315,7 +1317,7 @@ function AddDropImport({
               {selected.size} of {rows.length} selected
             </span>
             {rows.length > validRowIndexes.length && (
-              <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-200">
+              <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200">
                 {rows.length - validRowIndexes.length} invalid row
                 {rows.length - validRowIndexes.length === 1 ? '' : 's'} skipped
               </span>
@@ -1387,7 +1389,7 @@ function AddDropImport({
                     <td className="px-3 py-1.5 text-slate-700">{row.targetClassLabel}</td>
                     <td className="px-3 py-1.5">
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                        className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ring-1 ${
                           row.actionType === 'DROP'
                             ? 'bg-rose-50 text-rose-700 ring-rose-200'
                             : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
@@ -1399,18 +1401,18 @@ function AddDropImport({
                     <td className="px-3 py-1.5 text-slate-600">{row.isRepeat ? 'Yes' : ''}</td>
                     <td className="px-3 py-1.5">
                       {row.statusError ? (
-                        <span className="text-[11px] font-medium text-amber-700">
+                        <span className="text-xs font-medium text-amber-700">
                           {row.statusError}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-slate-400">OK</span>
+                        <span className="text-xs text-slate-400">OK</span>
                       )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-2 text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-2 text-xs text-slate-500">
               <span>
                 Showing {rows.length === 0 ? 0 : safePreviewPage * IMPORT_PREVIEW_PAGE_SIZE + 1}–
                 {Math.min((safePreviewPage + 1) * IMPORT_PREVIEW_PAGE_SIZE, rows.length)} of{' '}
@@ -1451,7 +1453,7 @@ function AddDropImport({
               {filteredAddDrop.length} of {addDrop.length}
             </span>
             {warningCount > 0 && (
-              <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-200">
+              <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200">
                 {warningCount} need attention
               </span>
             )}
@@ -1466,7 +1468,7 @@ function AddDropImport({
                   setRecordQuery(e.target.value)
                   setRecordPage(0)
                 }}
-                placeholder="Search student, subject or class"
+                placeholder="Search student or subject"
                 className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-sm outline-none focus:border-blue-900"
               />
             </div>
@@ -1478,7 +1480,7 @@ function AddDropImport({
                     setRecordAction(value)
                     setRecordPage(0)
                   }}
-                  className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                  className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
                     recordAction === value
                       ? 'bg-blue-900 text-white'
                       : 'text-slate-600 hover:bg-slate-100'
@@ -1519,7 +1521,7 @@ function AddDropImport({
                       <td className="px-3 py-1.5 text-slate-700">{record.targetClassLabel}</td>
                       <td className="px-3 py-1.5">
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                          className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ring-1 ${
                             record.actionType === 'DROP'
                               ? 'bg-rose-50 text-rose-700 ring-rose-200'
                               : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
@@ -1536,7 +1538,7 @@ function AddDropImport({
                           {record.mappedSectionId && (
                             <button
                               onClick={() => previewRecord(record)}
-                              className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                              className="rounded border border-slate-300 px-1.5 py-0.5 text-[12px] font-medium text-slate-600 hover:bg-slate-50"
                             >
                               Preview
                             </button>
@@ -1545,22 +1547,10 @@ function AddDropImport({
                       </td>
                       <td className="px-2 py-1.5">
                         <button
-                          onClick={async () => {
-                            if (
-                              !window.confirm(
-                                `Delete ${record.actionType} record for ${record.regNo}?`
-                              )
-                            ) {
-                              return
-                            }
-                            try {
-                              await window.phase2.students.deleteAddDrop(record.id)
-                              await Promise.resolve(onRefresh())
-                            } catch (err) {
-                              window.alert(errorMessage(err))
-                            }
-                          }}
-                          className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                          onClick={() => setPendingDelete(record)}
+                          disabled={deleting}
+                          className="rounded p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                          title="Delete record"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -1576,7 +1566,7 @@ function AddDropImport({
               </p>
             )}
             {filteredAddDrop.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-2 text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-2 text-xs text-slate-500">
                 <span>
                   Showing {safeRecordPage * ADD_DROP_PAGE_SIZE + 1}–
                   {Math.min((safeRecordPage + 1) * ADD_DROP_PAGE_SIZE, filteredAddDrop.length)} of{' '}
@@ -1612,7 +1602,7 @@ function AddDropImport({
             <span className="text-xs text-slate-500">
               {preview.roster.length} included · {preview.dropped.length} drop record(s)
             </span>
-            <span className="ml-auto text-[11px] text-slate-500">
+            <span className="ml-auto text-xs text-slate-500">
               Uses the same logic as seating generation.
             </span>
           </div>
@@ -1656,7 +1646,7 @@ function AddDropImport({
               <div className="rounded-lg border border-slate-200">
                 <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
                   <h4 className="text-xs font-semibold text-slate-900">Included</h4>
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[12px] font-medium text-slate-600">
                     {preview.roster.length}
                   </span>
                 </div>
@@ -1678,7 +1668,7 @@ function AddDropImport({
                           <td className="px-3 py-1.5 text-slate-700">{student.name}</td>
                           <td className="px-3 py-1.5">
                             {student.isRepeatAdd ? (
-                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[12px] font-medium text-emerald-700 ring-1 ring-emerald-200">
                                 Added / Repeat
                               </span>
                             ) : (
@@ -1699,7 +1689,7 @@ function AddDropImport({
               <div className="rounded-lg border border-rose-200">
                 <div className="flex items-center gap-2 border-b border-rose-200 px-3 py-2">
                   <h4 className="text-xs font-semibold text-rose-800">Excluded by DROP</h4>
-                  <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">
+                  <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[12px] font-medium text-rose-700">
                     {preview.dropped.length}
                   </span>
                 </div>
@@ -1737,6 +1727,63 @@ function AddDropImport({
           )}
         </div>
       </div>
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4"
+          onClick={() => {
+            if (!deleting) setPendingDelete(null)
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 rounded-full bg-rose-50 p-2 text-rose-700 ring-1 ring-rose-200">
+                <AlertTriangle size={18} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-semibold text-slate-900">Delete add/drop record?</h3>
+                <p className="mt-1 text-sm leading-6 text-slate-600">
+                  Delete {pendingDelete.actionType} record for{' '}
+                  <span className="font-semibold text-slate-900">{pendingDelete.regNo}</span>? This
+                  cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setPendingDelete(null)}
+                disabled={deleting}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  const target = pendingDelete
+                  setDeleting(true)
+                  setError(null)
+                  try {
+                    await window.phase2.students.deleteAddDrop(target.id)
+                    setPendingDelete(null)
+                    await Promise.resolve(onRefresh())
+                  } catch (err) {
+                    setError(errorMessage(err))
+                  } finally {
+                    setDeleting(false)
+                  }
+                }}
+                disabled={deleting}
+                className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleting ? 'Deleting…' : 'Delete Record'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -1756,6 +1803,9 @@ function Records({
   const [batchId, setBatchId] = useState('')
   const [programId, setProgramId] = useState('')
   const [sectionId, setSectionId] = useState('')
+  const [pendingDeleteStudent, setPendingDeleteStudent] = useState<DbStudent | null>(null)
+  const [deletingStudent, setDeletingStudent] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const studentBatchIds = useMemo(
     () => new Set(students.map((student) => student.batchId)),
@@ -1950,16 +2000,13 @@ function Records({
                   <td className="px-3 py-1.5 text-slate-700">{student.classLabel}</td>
                   <td className="px-2 py-1.5">
                     <button
-                      onClick={async () => {
-                        if (!window.confirm(`Delete ${student.regNo}?`)) return
-                        try {
-                          await window.phase2.students.delete(student.id)
-                          await Promise.resolve(onRefresh())
-                        } catch (err) {
-                          window.alert(errorMessage(err))
-                        }
+                      onClick={() => {
+                        setDeleteError(null)
+                        setPendingDeleteStudent(student)
                       }}
-                      className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                      disabled={deletingStudent}
+                      className="rounded p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                      title="Delete student"
                     >
                       <Trash2 size={13} />
                     </button>
@@ -1973,6 +2020,72 @@ function Records({
           )}
         </div>
       </div>
+
+      {deleteError && (
+        <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <AlertCircle size={15} className="mt-0.5 shrink-0" />
+          <p>{deleteError}</p>
+        </div>
+      )}
+
+      {pendingDeleteStudent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4"
+          onClick={() => {
+            if (!deletingStudent) setPendingDeleteStudent(null)
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 rounded-full bg-rose-50 p-2 text-rose-700 ring-1 ring-rose-200">
+                <AlertTriangle size={18} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-semibold text-slate-900">Delete student?</h3>
+                <p className="mt-1 text-sm leading-6 text-slate-600">
+                  Delete{' '}
+                  <span className="font-semibold text-slate-900">
+                    {pendingDeleteStudent.regNo}
+                  </span>
+                  ? This cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setPendingDeleteStudent(null)}
+                disabled={deletingStudent}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  const target = pendingDeleteStudent
+                  setDeletingStudent(true)
+                  setDeleteError(null)
+                  try {
+                    await window.phase2.students.delete(target.id)
+                    setPendingDeleteStudent(null)
+                    await Promise.resolve(onRefresh())
+                  } catch (err) {
+                    setDeleteError(errorMessage(err))
+                  } finally {
+                    setDeletingStudent(false)
+                  }
+                }}
+                disabled={deletingStudent}
+                className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deletingStudent ? 'Deleting…' : 'Delete Student'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

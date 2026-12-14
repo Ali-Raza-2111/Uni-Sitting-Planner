@@ -46,7 +46,7 @@ function SeatCell({
             ? 'Empty'
             : undefined
       }
-      className={`h-9 min-w-[86px] border px-1 text-center align-middle text-[10px] leading-tight ${
+      className={`h-9 min-w-[86px] border px-1 text-center align-middle text-[12px] leading-tight ${
         student
           ? highlight
             ? 'border-amber-500 bg-amber-200 font-semibold text-amber-950 ring-2 ring-inset ring-amber-500'
@@ -93,7 +93,7 @@ function DynamicBlock({
     <div className="mb-4">
       <div className="mb-1 flex items-center gap-2">
         <span
-          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+          className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ring-1 ${
             zone === 'frontDynamic'
               ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
               : 'bg-amber-50 text-amber-700 ring-amber-200'
@@ -110,7 +110,7 @@ function DynamicBlock({
               {Array.from({ length: config.columns }, (_, i) => (
                 <th
                   key={`on-${i}`}
-                  className="border border-slate-200 bg-slate-50 px-1 py-0.5 text-[9px] font-semibold text-slate-600"
+                  className="border border-slate-200 bg-slate-50 px-1 py-0.5 text-[12px] font-semibold text-slate-600"
                 >
                   On-Chair
                 </th>
@@ -188,7 +188,7 @@ export default function SeatingRoomView({
       {fixedSections.length > 0 && fixedRows > 0 && (
         <div>
           <div className="mb-1 flex items-center gap-2">
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 ring-1 ring-slate-200">
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[12px] font-semibold text-slate-700 ring-1 ring-slate-200">
               Fixed
             </span>
           </div>
@@ -203,7 +203,7 @@ export default function SeatingRoomView({
                         return (
                           <th
                             key={`head-${section.id}-${colIndex}`}
-                            className="border border-slate-300 bg-slate-50 px-1 py-1 text-[9px] font-semibold leading-tight text-slate-700"
+                            className="border border-slate-300 bg-slate-50 px-1 py-1 text-[12px] font-semibold leading-tight text-slate-700"
                           >
                             {labels.length > 0 ? labels.join(' / ') : '—'}
                           </th>
@@ -212,7 +212,7 @@ export default function SeatingRoomView({
                       {sectionIndex < fixedSections.length - 1 && (
                         <th
                           key={`aisle-head-${section.id}`}
-                          className="w-6 border border-slate-300 bg-slate-100 px-0 py-1 align-middle text-[9px] font-semibold text-slate-500"
+                          className="w-6 border border-slate-300 bg-slate-100 px-0 py-1 align-middle text-[12px] font-semibold text-slate-500"
                         >
                           <span className="inline-block [writing-mode:vertical-rl]">AISLE</span>
                         </th>
@@ -244,7 +244,7 @@ export default function SeatingRoomView({
                         {sectionIndex < fixedSections.length - 1 && (
                           <td
                             key={`aisle-${rowIndex}-${section.id}`}
-                            className="w-6 border border-slate-300 bg-slate-100 text-center text-[8px] text-slate-500"
+                            className="w-6 border border-slate-300 bg-slate-100 text-center text-[11px] text-slate-500"
                           >
                             <span className="inline-block [writing-mode:vertical-rl]">AISLE</span>
                           </td>

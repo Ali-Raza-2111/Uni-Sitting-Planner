@@ -252,13 +252,14 @@ function pickQueue(
     if (preferred) return preferred
   }
 
-  eligible.sort(
-    (a, b) =>
-      remaining(b) - remaining(a) ||
-      a.paperGroup - b.paperGroup ||
-      a.classLabel.localeCompare(b.classLabel)
+  eligible.sort((a, b) => remaining(b) - remaining(a) || a.paperGroup - b.paperGroup)
+  const top = eligible[0]
+  if (!top) return null
+  // Random tie-break among equally ranked queues so regenerate shuffles placement.
+  const best = eligible.filter(
+    (q) => remaining(q) === remaining(top) && q.paperGroup === top.paperGroup
   )
-  return eligible[0] ?? null
+  return best[Math.floor(Math.random() * best.length)] ?? top
 }
 
 interface SeatBench {
@@ -362,13 +363,14 @@ function fillBench(
   bench: SeatBench,
   queues: Queue[],
   state: AllocState,
-  mode: 'fixed' | 'dynamic'
+  mode: 'fixed' | 'dynamic',
+  useSingleGroupSpacing: boolean
 ): void {
   const active = activeQueues(queues)
   if (active.length === 0) return
 
   const groups = distinctGroups(queues)
-  if (groups.length === 1 && bench.seats.length > 1) {
+  if (useSingleGroupSpacing && groups.length === 1 && bench.seats.length > 1) {
     // Uneven remainder rule: one paper group remains, leave alternate seats empty.
     let prev: number | null = null
     for (let i = 0; i < bench.seats.length; i += 2) {
@@ -430,6 +432,17 @@ export interface AllocateSlotInput {
   rooms: Room[]
   roster: RosterStudent[]
   generatedAt?: string
+  previousFirstRoomId?: string
+  previousClassRooms?: Map<string, string>
+}
+
+function shuffleInPlace<T>(items: T[]): void {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const temp = items[i]
+    items[i] = items[j]
+    items[j] = temp
+  }
 }
 
 export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
@@ -454,7 +467,12 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
   }
   for (const queue of queues) {
     queue.students.sort((a, b) => a.regNo.localeCompare(b.regNo, undefined, { numeric: true }))
+    shuffleInPlace(queue.students)
   }
+  // Shuffle queue order so regenerate changes which classes fill which rooms.
+  shuffleInPlace(queues)
+
+  const singlePaperGroup = distinctGroups(queues).length === 1
 
   const roomSeatings: RoomSeating[] = []
 
@@ -470,19 +488,19 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
     const frontBenches = buildDynamicBenches(room, 'frontDynamic')
     for (let row = 1; row <= maxRows(room, 'frontDynamic'); row++) {
       const benches = frontBenches.get(row) ?? []
-      for (const bench of benches) fillBench(bench, queues, state, 'dynamic')
+      for (const bench of benches) fillBench(bench, queues, state, 'dynamic', singlePaperGroup)
     }
 
     const fixedBenches = buildFixedBenches(room)
     for (let row = 1; row <= maxRows(room, 'fixed'); row++) {
       const benches = fixedBenches.get(row) ?? []
-      for (const bench of benches) fillBench(bench, queues, state, 'fixed')
+      for (const bench of benches) fillBench(bench, queues, state, 'fixed', singlePaperGroup)
     }
 
     const backBenches = buildDynamicBenches(room, 'backDynamic')
     for (let row = 1; row <= maxRows(room, 'backDynamic'); row++) {
       const benches = backBenches.get(row) ?? []
-      for (const bench of benches) fillBench(bench, queues, state, 'dynamic')
+      for (const bench of benches) fillBench(bench, queues, state, 'dynamic', singlePaperGroup)
     }
 
     const seats: SeatAssignment[] = generated.map((seat) => ({

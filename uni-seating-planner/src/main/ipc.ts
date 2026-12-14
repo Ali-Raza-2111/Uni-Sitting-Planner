@@ -225,7 +225,7 @@ export function registerIpc(): void {
       const pdf = await win.webContents.printToPDF({
         printBackground: true,
         pageSize: 'A4',
-        landscape: true,
+        landscape: false,
         preferCSSPageSize: true,
         margins: { top: 0, bottom: 0, left: 0, right: 0 }
       })

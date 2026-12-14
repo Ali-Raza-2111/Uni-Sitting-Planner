@@ -58,7 +58,7 @@ function ZoneEditor({
 
       <div className="grid grid-cols-2 gap-2">
         <label className="block">
-          <span className="mb-1 block text-[11px] font-medium text-slate-600">Rows</span>
+          <span className="mb-1 block text-xs font-medium text-slate-600">Rows</span>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -104,7 +104,7 @@ function ZoneEditor({
         </label>
 
         <label className="block">
-          <span className="mb-1 block text-[11px] font-medium text-slate-600">Columns</span>
+          <span className="mb-1 block text-xs font-medium text-slate-600">Columns</span>
           <input
             type="number"
             min={1}
@@ -127,7 +127,7 @@ function ZoneEditor({
       </div>
 
       <label className="block">
-        <span className="mb-1 block text-[11px] font-medium text-slate-600">Internal sub-aisles</span>
+        <span className="mb-1 block text-xs font-medium text-slate-600">Internal sub-aisles</span>
         <input
           type="text"
           disabled={!canEdit}
@@ -171,7 +171,7 @@ function Accordion({
       >
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-900">{title}</p>
-          {subtitle && <p className="mt-0.5 text-[11px] text-slate-500">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
         </div>
         <ChevronDown size={16} className={`shrink-0 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -227,7 +227,7 @@ export default function RoomWizardForm({ room, focusDynamicTick, onChange }: Pro
 
       <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
         <div className="mb-3 flex items-center gap-2">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-900 text-[11px] font-bold text-white">1</span>
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-900 text-xs font-bold text-white">1</span>
           <h3 className="text-sm font-semibold text-slate-900">Room & Aisles</h3>
         </div>
 
@@ -257,7 +257,7 @@ export default function RoomWizardForm({ room, focusDynamicTick, onChange }: Pro
 
         <div className="mt-3 flex flex-wrap gap-2">
           {room.sections.map((s) => (
-            <span key={s.id} className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200">
+            <span key={s.id} className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200">
               <LayoutGrid size={12} className="text-blue-900" />
               {s.label}
             </span>
@@ -267,7 +267,7 @@ export default function RoomWizardForm({ room, focusDynamicTick, onChange }: Pro
 
       <div ref={dynamicRef} className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-3 flex items-center gap-2">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-900 text-[11px] font-bold text-white">2</span>
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-900 text-xs font-bold text-white">2</span>
           <h3 className="text-sm font-semibold text-slate-900">Sitting Sections</h3>
         </div>
 
@@ -289,7 +289,7 @@ export default function RoomWizardForm({ room, focusDynamicTick, onChange }: Pro
                 >
                   <div>
                     <p className="text-sm font-semibold text-slate-900">{section.label}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-500">{fixedSeats} fixed · {dynCount} dynamic</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{fixedSeats} fixed · {dynCount} dynamic</p>
                   </div>
                   <ChevronDown size={16} className={`shrink-0 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
                 </button>

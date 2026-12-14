@@ -289,6 +289,25 @@ export function generateSlot(slotId: string): SlotAllocation {
   }
 
   const rosterRevision = getRosterRevision()
+  const previousAllocation = getAllocation(slotId)
+  const previousFirstRoomId = previousAllocation?.rooms[0]?.roomId
+  const previousClassRooms = new Map<string, string>()
+  if (previousAllocation) {
+    const roomCounts = new Map<string, Map<string, number>>()
+    for (const room of previousAllocation.rooms) {
+      for (const seat of room.seats) {
+        const student = seat.student
+        if (!student) continue
+        const counts = roomCounts.get(student.classLabel) ?? new Map<string, number>()
+        counts.set(room.roomId, (counts.get(room.roomId) ?? 0) + 1)
+        roomCounts.set(student.classLabel, counts)
+      }
+    }
+    for (const [classLabel, counts] of roomCounts) {
+      const primary = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]
+      if (primary) previousClassRooms.set(classLabel, primary[0])
+    }
+  }
   const allocation = allocateSlot({
     slotId,
     sessionId: slot.sessionId,
@@ -296,7 +315,9 @@ export function generateSlot(slotId: string): SlotAllocation {
     timeSlot: slot.timeSlot,
     config,
     rooms: selectedRooms,
-    roster: uniqueRoster
+    roster: uniqueRoster,
+    previousFirstRoomId,
+    previousClassRooms
   })
   allocation.rosterRevision = rosterRevision
   allocation.duplicateCount = duplicateCount

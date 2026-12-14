@@ -75,7 +75,7 @@ function ZoneBlock({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-center">
-        <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold ring-1 ${meta.badge}`}>
+        <span className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ring-1 ${meta.badge}`}>
           {meta.label} · {config.rows}r × {config.columns}c
         </span>
       </div>
@@ -85,8 +85,8 @@ function ZoneBlock({
           className={`rounded-md border px-1.5 py-1 ${meta.rowBorder}`}
         >
           <div className="mb-1 flex items-center justify-between gap-2 px-0.5">
-            <span className="text-[9px] font-medium text-slate-500">Row {rowNum}</span>
-            <span className="text-[9px] text-slate-400">Bench {rowSeats[0]?.benchId}</span>
+            <span className="text-[12px] font-medium text-slate-500">Row {rowNum}</span>
+            <span className="text-[12px] text-slate-400">Bench {rowSeats[0]?.benchId}</span>
           </div>
           <div className="flex items-center justify-center gap-1">
             {rowSeats.map((seat, idx) => (
@@ -103,7 +103,7 @@ function ZoneBlock({
                       ? `${seat.seatId}\nBlocked (click to unblock)`
                       : `${seat.seatId}\nBench: ${seat.benchId}${onToggleSeat ? '\nClick to block this seat' : ''}`
                   }
-                  className={`flex h-8 min-w-8 items-center justify-center rounded border px-1 text-[9px] font-semibold shadow-sm transition ${
+                  className={`flex h-8 min-w-8 items-center justify-center rounded border px-1 text-[12px] font-semibold shadow-sm transition ${
                     seat.blocked
                       ? 'border-rose-300 bg-rose-50 text-rose-600 hover:bg-rose-100'
                       : `${meta.seat} ${meta.seatHover}`
@@ -144,7 +144,7 @@ function SectionColumn({
     <div className="min-w-[180px] flex-1 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
       <div className="mb-2 rounded-lg bg-sky-700 px-2 py-1.5 text-center">
         <p className="text-xs font-semibold text-white">{section.label}</p>
-        <p className="text-[10px] text-sky-100">Section {section.sectionIndex}</p>
+        <p className="text-[12px] text-sky-100">Section {section.sectionIndex}</p>
       </div>
 
       <div className="space-y-3">
@@ -188,7 +188,7 @@ function Aisle({ index }: { index: number }): React.JSX.Element {
     <div className="flex w-14 min-w-14 flex-col items-center justify-center self-stretch rounded-xl border border-sky-100 bg-sky-50/60 px-1 py-3">
       <div className="h-full w-full rounded-lg border border-dashed border-sky-200 bg-[repeating-linear-gradient(180deg,transparent,transparent_10px,rgba(186,230,253,0.45)_10px,rgba(186,230,253,0.45)_20px)]" />
       <div className="mt-2 rotate-180 text-center [writing-mode:vertical-rl]">
-        <span className="text-[10px] font-semibold tracking-wider text-sky-700">AISLE {index}</span>
+        <span className="text-[12px] font-semibold tracking-wider text-sky-700">AISLE {index}</span>
       </div>
       <div className="mt-2 h-full w-full rounded-lg border border-dashed border-sky-200 bg-[repeating-linear-gradient(180deg,transparent,transparent_10px,rgba(186,230,253,0.45)_10px,rgba(186,230,253,0.45)_20px)]" />
     </div>
@@ -210,22 +210,22 @@ export default function RoomCanvasVisualizer({ room, stats, onToggleSeat }: Prop
             </p>
           </div>
           <div className="rounded-lg bg-slate-50 px-3 py-2 text-right ring-1 ring-slate-200">
-            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Total capacity</p>
+            <p className="text-[12px] font-medium uppercase tracking-wide text-slate-500">Total capacity</p>
             <p className="text-xl font-bold text-slate-900">{stats.totalCapacity}</p>
           </div>
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200">
             <span className="h-2.5 w-2.5 rounded-sm bg-slate-600" /> Fixed: {stats.fixedCount}
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
             <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Front dynamic: {stats.frontDynamicCount}
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-700 ring-1 ring-amber-200">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-amber-200">
             <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> Back dynamic: {stats.backDynamicCount}
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700 ring-1 ring-sky-200">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 ring-1 ring-sky-200">
             Benches: {stats.totalBenches}
           </span>
         </div>
@@ -235,7 +235,7 @@ export default function RoomCanvasVisualizer({ room, stats, onToggleSeat }: Prop
         <div className="mx-auto max-w-full">
           <div className="mb-3 rounded-xl border border-slate-200 bg-blue-900 px-4 py-3 text-center shadow-sm">
             <p className="text-sm font-bold tracking-wide text-white">FRONT — WHITEBOARD / PODIUM</p>
-            <p className="mt-0.5 text-[10px] text-blue-100">Front of room (students face this direction)</p>
+            <p className="mt-0.5 text-[12px] text-blue-100">Front of room (students face this direction)</p>
           </div>
 
           <div className="overflow-x-auto pb-2">
@@ -255,7 +255,7 @@ export default function RoomCanvasVisualizer({ room, stats, onToggleSeat }: Prop
           </div>
 
           <div className="mt-4 flex items-center justify-center">
-            <div className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[10px] font-medium text-slate-500">
+            <div className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[12px] font-medium text-slate-500">
               BACK OF ROOM / ENTRY SIDE
             </div>
           </div>
@@ -285,7 +285,7 @@ export default function RoomCanvasVisualizer({ room, stats, onToggleSeat }: Prop
               <span>Hover a seat to see its deterministic ID and bench group (used by Phase 2 allocation).</span>
             )}
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[12px] text-slate-400">
             ID format: S{'{section}'}-{'{ZONE}'}-R{'{row}'}-C{'{col}'}
           </div>
         </div>

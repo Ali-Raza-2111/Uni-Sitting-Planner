@@ -101,24 +101,24 @@ export default function RoomListSidebar({
                           <DoorOpen size={15} className={active ? 'text-sky-700' : 'text-slate-500'} />
                           <p className="truncate text-sm font-semibold text-slate-900">{room.name}</p>
                         </div>
-                        <p className="mt-1 text-[11px] text-slate-500">
+                        <p className="mt-1 text-xs text-slate-500">
                           {room.aisleCount} aisle{room.aisleCount === 1 ? '' : 's'} · {room.sections.length}{' '}
                           section{room.sections.length === 1 ? '' : 's'}
                         </p>
                       </div>
-                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[12px] font-semibold text-slate-700">
                         {stats.totalCapacity} seats
                       </span>
                     </div>
 
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[12px] text-slate-600">
                         Fixed {stats.fixedCount}
                       </span>
-                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[12px] text-emerald-700">
                         Front {stats.frontDynamicCount}
                       </span>
-                      <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700">
+                      <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[12px] text-amber-700">
                         Back {stats.backDynamicCount}
                       </span>
                     </div>
@@ -126,28 +126,28 @@ export default function RoomListSidebar({
                     <div className="mt-3 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
                       <button
                         onClick={() => onEditDynamic(room.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-medium text-slate-700 hover:bg-slate-50"
                         title="Edit dynamic seating"
                       >
                         <PencilRuler size={12} /> Dynamic
                       </button>
                       <button
                         onClick={() => onDuplicate(room.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-medium text-slate-700 hover:bg-slate-50"
                         title="Duplicate room"
                       >
                         <Copy size={12} /> Duplicate
                       </button>
                       <button
                         onClick={() => onExportOne(room.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-medium text-slate-700 hover:bg-slate-50"
                         title="Export this room"
                       >
                         <FileUp size={12} /> Export
                       </button>
                       <button
                         onClick={() => onDelete(room.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
+                        className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[12px] font-medium text-rose-700 hover:bg-rose-100"
                         title="Delete room"
                       >
                         <Trash2 size={12} /> Delete
@@ -161,7 +161,7 @@ export default function RoomListSidebar({
         )}
       </div>
 
-      <div className="border-t border-slate-200 p-3 text-[11px] text-slate-500">
+      <div className="border-t border-slate-200 p-3 text-xs text-slate-500">
         Tip: use <span className="font-medium text-slate-700">Export All</span> to move room setups to another PC.
       </div>
     </aside>

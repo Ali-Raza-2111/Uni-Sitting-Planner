@@ -192,13 +192,13 @@ export default function RoomsTab({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-semibold text-slate-900">{room.name}</p>
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                         {room.aisleCount} Aisle{room.aisleCount === 1 ? '' : 's'}
                       </span>
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                         {stats.fixedCount} Fixed
                       </span>
-                      <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-200">
+                      <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200">
                         {stats.frontDynamicCount + stats.backDynamicCount} Dynamic
                       </span>
                     </div>
@@ -207,7 +207,7 @@ export default function RoomsTab({
                     <p className="text-lg font-semibold leading-none text-slate-900">
                       {stats.totalCapacity}
                     </p>
-                    <p className="mt-1 text-[11px] text-slate-500">Seats</p>
+                    <p className="mt-1 text-xs text-slate-500">Seats</p>
                   </div>
                 </div>
 
@@ -246,9 +246,6 @@ export default function RoomsTab({
                 <h3 className="text-base font-semibold text-slate-900">
                   {rooms.some((r) => r.id === draft.id) ? 'Edit Room' : 'Add New Room'}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Name, aisles, fixed seating, and front/back rows. Preview updates live.
-                </p>
               </div>
               <button
                 onClick={() => {
