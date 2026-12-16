@@ -3,6 +3,7 @@ import { getDb, getRosterRevision } from './database'
 import { getAcademicData } from './academicRepo'
 import { listAddDrop, listStudents } from './studentRepo'
 import { getAllRooms } from './roomRepo'
+import type { Room } from '../../shared/types/room'
 import type {
   ExamSession,
   ExamSlot,
@@ -32,7 +33,7 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-function sanitizeConfig(raw: unknown): SlotConfig {
+function sanitizeConfig(raw: unknown, assumeCurrentRules = false): SlotConfig {
   const value = (raw ?? {}) as Partial<SlotConfig>
   const classes: SlotClassConfig[] = Array.isArray(value.classes)
     ? value.classes
@@ -50,7 +51,18 @@ function sanitizeConfig(raw: unknown): SlotConfig {
     ? [...new Set(value.roomIds.map((id) => String(id ?? '').trim()).filter(Boolean))]
     : []
   const rawRules = (value as { placementRules?: unknown }).placementRules
-  const placementRules: PlacementRule[] = Array.isArray(rawRules)
+  const rulesAreCurrent =
+    assumeCurrentRules ||
+    value.placementRulesVersion === 2 ||
+    (Array.isArray(rawRules) &&
+      rawRules.some(
+        (r) =>
+          r != null &&
+          typeof r === 'object' &&
+          Object.prototype.hasOwnProperty.call(r as Record<string, unknown>, 'strict')
+      ))
+  const hasRules = Array.isArray(rawRules) && rulesAreCurrent
+  const placementRules: PlacementRule[] = hasRules
     ? (rawRules
         .map((r): PlacementRule | null => {
           const rec = (r ?? {}) as Record<string, unknown>
@@ -67,6 +79,10 @@ function sanitizeConfig(raw: unknown): SlotConfig {
           const scopeType = rec.scopeType === 'section' ? 'section' : rec.scopeType === 'room' ? 'room' : null
           const sectionIndexRaw = Number(rec.sectionIndex)
           const sectionIndex = Number.isFinite(sectionIndexRaw) && sectionIndexRaw > 0 ? Math.floor(sectionIndexRaw) : undefined
+          const zone =
+            rec.zone === 'fixed' || rec.zone === 'frontDynamic' || rec.zone === 'backDynamic'
+              ? rec.zone
+              : undefined
           const position =
             rec.position === 'center'
               ? 'center'
@@ -77,11 +93,23 @@ function sanitizeConfig(raw: unknown): SlotConfig {
                   : null
           if (!targetKind || !targetValue || !roomId || !scopeType || !position) return null
           if (scopeType === 'section' && !sectionIndex) return null
-          return { targetKind, targetValue, roomId, scopeType, ...(sectionIndex ? { sectionIndex } : {}), position }
+          const strict = rec.strict === true
+          return {
+            targetKind,
+            targetValue,
+            roomId,
+            scopeType,
+            ...(sectionIndex ? { sectionIndex } : {}),
+            ...(zone ? { zone } : {}),
+            position,
+            ...(strict ? { strict: true } : {})
+          }
         })
         .filter((r) => r !== null) as PlacementRule[])
     : []
-  return { classes, roomIds, placementRules }
+  return hasRules
+    ? { classes, roomIds, placementRules, placementRulesVersion: 2 }
+    : { classes, roomIds }
 }
 
 function parseConfig(value: string): SlotConfig {
@@ -126,6 +154,7 @@ function sanitizeAllocation(raw: unknown): SlotAllocation | null {
         zone: seat.zone === 'fixed' || seat.zone === 'backDynamic' ? seat.zone : 'frontDynamic',
         row: Number(seat.row ?? 0) || 0,
         col: Number(seat.col ?? 0) || 0,
+        blocked: seat.blocked === true,
         student: student && typeof student === 'object' ? (student as RosterStudent) : null
       })
     }
@@ -244,7 +273,7 @@ export function saveSlot(input: SlotInput): { slots: ExamSlot[]; slotId: string 
   const timeSlot = String(input.timeSlot ?? '').trim()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(examDate)) throw new Error('Exam date is required.')
   if (!timeSlot) throw new Error('Time slot is required.')
-  const config = sanitizeConfig(input.config)
+  const config = sanitizeConfig(input.config, true)
   const stamp = nowIso()
   const slotId = input.id ?? uuidv4()
 
@@ -278,6 +307,84 @@ function clearAllocation(slotId: string): void {
   const db = getDb()
   db.prepare('DELETE FROM seat_allocations WHERE slot_id = ?').run(slotId)
   db.prepare('DELETE FROM slot_allocations WHERE slot_id = ?').run(slotId)
+}
+
+function sameQueueKey(a: RosterStudent, b: RosterStudent): boolean {
+  return (
+    a.classLabel === b.classLabel &&
+    String(a.batchCode ?? '').trim().toLowerCase() ===
+      String(b.batchCode ?? '').trim().toLowerCase() &&
+    String(a.programName ?? '').trim().toLowerCase() ===
+      String(b.programName ?? '').trim().toLowerCase() &&
+    a.paperGroup === b.paperGroup
+  )
+}
+
+/** Swap two students from the same class queue so a regenerate always moves someone when possible. */
+function swapSameQueueStudents<T extends { seats: SeatAssignment[] }>(room: T): T {
+  const occupied = room.seats
+    .map((seat, index) => ({ seat, index }))
+    .filter(
+      (entry): entry is { seat: SeatAssignment; index: number } =>
+        Boolean(entry.seat.student) && !entry.seat.blocked
+    )
+  for (let i = 0; i < occupied.length; i++) {
+    for (let j = i + 1; j < occupied.length; j++) {
+      const first = occupied[i].seat
+      const second = occupied[j].seat
+      const a = first.student
+      const b = second.student
+      if (!a || !b || a.regNo === b.regNo) continue
+      if (!sameQueueKey(a, b)) continue
+      const seats = [...room.seats]
+      seats[occupied[i].index] = { ...first, student: b }
+      seats[occupied[j].index] = { ...second, student: a }
+      return { ...room, seats }
+    }
+  }
+  return room
+}
+
+function roomSeatingSignature(room: RoomSeating): string {
+  return room.seats
+    .map((seat) => `${seat.seatId}:${seat.student ? seat.student.regNo : ''}`)
+    .join('|')
+}
+
+function allocationSignature(allocation: SlotAllocation): string {
+  return allocation.rooms
+    .map((room) => `${room.roomId}@${roomSeatingSignature(room)}`)
+    .join(';')
+}
+
+function swapSameQueueInAllocation(allocation: SlotAllocation): SlotAllocation {
+  const rooms = [...allocation.rooms]
+  for (let i = 0; i < rooms.length; i++) {
+    const swapped = swapSameQueueStudents(rooms[i])
+    if (swapped !== rooms[i]) {
+      rooms[i] = swapped
+      return { ...allocation, rooms }
+    }
+  }
+  return allocation
+}
+
+function generateSlotAllocation(
+  slot: ExamSlot,
+  config: SlotConfig,
+  rooms: Room[],
+  roster: RosterStudent[],
+  slotId: string
+): SlotAllocation {
+  return allocateSlot({
+    slotId,
+    sessionId: slot.sessionId,
+    examDate: slot.examDate,
+    timeSlot: slot.timeSlot,
+    config,
+    rooms,
+    roster
+  })
 }
 
 export function generateSlot(slotId: string): SlotAllocation {
@@ -330,35 +437,20 @@ export function generateSlot(slotId: string): SlotAllocation {
 
   const rosterRevision = getRosterRevision()
   const previousAllocation = getAllocation(slotId)
-  const previousFirstRoomId = previousAllocation?.rooms[0]?.roomId
-  const previousClassRooms = new Map<string, string>()
-  if (previousAllocation) {
-    const roomCounts = new Map<string, Map<string, number>>()
-    for (const room of previousAllocation.rooms) {
-      for (const seat of room.seats) {
-        const student = seat.student
-        if (!student) continue
-        const counts = roomCounts.get(student.classLabel) ?? new Map<string, number>()
-        counts.set(room.roomId, (counts.get(room.roomId) ?? 0) + 1)
-        roomCounts.set(student.classLabel, counts)
+  const previousSignature = previousAllocation ? allocationSignature(previousAllocation) : null
+  let allocation = generateSlotAllocation(slot, config, selectedRooms, uniqueRoster, slotId)
+  if (previousSignature && allocationSignature(allocation) === previousSignature) {
+    allocation = swapSameQueueInAllocation(allocation)
+    if (allocationSignature(allocation) === previousSignature) {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const candidate = generateSlotAllocation(slot, config, selectedRooms, uniqueRoster, slotId)
+        if (allocationSignature(candidate) !== previousSignature) {
+          allocation = candidate
+          break
+        }
       }
     }
-    for (const [classLabel, counts] of roomCounts) {
-      const primary = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]
-      if (primary) previousClassRooms.set(classLabel, primary[0])
-    }
   }
-  const allocation = allocateSlot({
-    slotId,
-    sessionId: slot.sessionId,
-    examDate: slot.examDate,
-    timeSlot: slot.timeSlot,
-    config,
-    rooms: selectedRooms,
-    roster: uniqueRoster,
-    previousFirstRoomId,
-    previousClassRooms
-  })
   allocation.rosterRevision = rosterRevision
   allocation.duplicateCount = duplicateCount
 
@@ -514,7 +606,22 @@ export function regenerateSlotRoom(slotId: string, roomId: string): SlotAllocati
     .filter((student): student is RosterStudent => Boolean(student))
   if (roster.length <= 1) throw new Error('Not enough students in this room to regenerate.')
 
-  const regenerated = allocateRoomOnly(target.room, roster, current.config.placementRules ?? [])
+  const previousRoomSignature = roomSeatingSignature(target)
+  let regenerated = allocateRoomOnly(target.room, roster, current.config.placementRules)
+  if (roomSeatingSignature(regenerated) === previousRoomSignature) {
+    const swapped = swapSameQueueStudents(regenerated)
+    if (swapped !== regenerated) {
+      regenerated = swapped
+    } else {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const candidate = allocateRoomOnly(target.room, roster, current.config.placementRules)
+        if (roomSeatingSignature(candidate) !== previousRoomSignature) {
+          regenerated = candidate
+          break
+        }
+      }
+    }
+  }
   const nextRooms = [...current.rooms]
   nextRooms[roomIndex] = regenerated
   const next = recomputeAllocationTotals({ ...current, rooms: nextRooms })

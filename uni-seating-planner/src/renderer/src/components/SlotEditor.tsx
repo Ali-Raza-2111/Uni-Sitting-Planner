@@ -10,7 +10,7 @@ import type {
 import type { Room } from '@shared/types/room'
 import { calculateRoomStats } from '@shared/utils/seatGenerator'
 import { normalizeClassLabel } from '@shared/utils/classMatch'
-import { resolveClassRoster, roomCapacity } from '@shared/utils/phase2'
+import { buildDefaultPlacementRules, resolveClassRoster, roomCapacity } from '@shared/utils/phase2'
 
 export interface SlotDraft {
   id?: string
@@ -18,7 +18,8 @@ export interface SlotDraft {
   timeSlot: string
   classes: SlotClassConfig[]
   roomIds: string[]
-  placementRules: PlacementRule[]
+  /** undefined = use default rules (24 sides / 26 center / on-chair). */
+  placementRules?: PlacementRule[]
 }
 
 interface Props {
@@ -56,6 +57,8 @@ export default function SlotEditor({
   const [ruleScopeType, setRuleScopeType] = useState<'room' | 'section'>('section')
   const [ruleSectionIndex, setRuleSectionIndex] = useState<number>(1)
   const [rulePosition, setRulePosition] = useState<'side' | 'center' | 'whole'>('side')
+  const [ruleZone, setRuleZone] = useState<'' | NonNullable<PlacementRule['zone']>>('')
+  const [ruleStrict, setRuleStrict] = useState(true)
 
   const sectionRows = useMemo(() => {
     const programMap = new Map(academic.programs.map((program) => [program.id, program]))
@@ -126,6 +129,34 @@ export default function SlotEditor({
     () => selectedRooms.find((r) => r.id === ruleRoomId) ?? selectedRooms[0] ?? null,
     [selectedRooms, ruleRoomId]
   )
+  const batchCodes = useMemo(() => {
+    const codes = new Set<string>()
+    for (const cls of draft.classes) {
+      const roster = resolveClassRoster(
+        cls,
+        students,
+        addDrop,
+        academic.sections,
+        academic.programs
+      )
+      for (const student of roster) {
+        const code = String(student.batchCode ?? '').trim().toLowerCase()
+        if (!code) continue
+        codes.add(code)
+        const prefix = code.split('-')[0]
+        if (prefix) codes.add(prefix)
+      }
+    }
+    return [...codes]
+  }, [draft.classes, students, addDrop, academic.sections, academic.programs])
+  const effectiveRules = useMemo(
+    () =>
+      draft.placementRules !== undefined
+        ? draft.placementRules
+        : buildDefaultPlacementRules(selectedRooms, batchCodes),
+    [draft.placementRules, selectedRooms, batchCodes]
+  )
+  const usingDefaultRules = draft.placementRules === undefined
 
   function addPlacementRule(): void {
     const roomId = (ruleRoomId && selectedRooms.some((r) => r.id === ruleRoomId) ? ruleRoomId : (selectedRooms[0]?.id ?? ''))
@@ -139,23 +170,27 @@ export default function SlotEditor({
       roomId,
       scopeType: ruleScopeType,
       ...(sectionIndex ? { sectionIndex } : {}),
-      position: rulePosition
+      ...(ruleZone ? { zone: ruleZone } : {}),
+      position: rulePosition,
+      strict: ruleStrict
     }
-    const exists = (draft.placementRules ?? []).some(
+    const exists = effectiveRules.some(
       (r) =>
         r.targetKind === rule.targetKind &&
         r.targetValue.toLowerCase() === rule.targetValue.toLowerCase() &&
         r.roomId === rule.roomId &&
         r.scopeType === rule.scopeType &&
         (r.sectionIndex ?? 0) === (rule.sectionIndex ?? 0) &&
-        r.position === rule.position
+        (r.zone ?? '') === (rule.zone ?? '') &&
+        r.position === rule.position &&
+        Boolean(r.strict) === Boolean(rule.strict)
     )
     if (exists) return
-    onChange({ ...draft, placementRules: [...(draft.placementRules ?? []), rule] })
+    onChange({ ...draft, placementRules: [...effectiveRules, rule] })
   }
 
   function removePlacementRule(index: number): void {
-    onChange({ ...draft, placementRules: (draft.placementRules ?? []).filter((_, i) => i !== index) })
+    onChange({ ...draft, placementRules: effectiveRules.filter((_, i) => i !== index) })
   }
 
   const duplicateRegs = useMemo(() => {
@@ -482,37 +517,80 @@ export default function SlotEditor({
                   <option value="center">Center columns</option>
                   <option value="whole">Whole (all seats)</option>
                 </select>
+                <select value={ruleZone} onChange={(e) => setRuleZone(e.target.value as '' | NonNullable<PlacementRule['zone']>)} className={inputClass}>
+                  <option value="">All zones</option>
+                  <option value="fixed">Fixed seats</option>
+                  <option value="frontDynamic">Front chairs</option>
+                  <option value="backDynamic">Back chairs</option>
+                </select>
               </div>
-              <button
-                type="button"
-                onClick={addPlacementRule}
-                disabled={!ruleTargetValue.trim() || selectedRooms.length === 0}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                Add Rule
-              </button>
-              {(draft.placementRules ?? []).length > 0 ? (
-                <div className="flex flex-wrap gap-2">
-                  {(draft.placementRules ?? []).map((rule, index) => {
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={ruleStrict}
+                    onChange={(e) => setRuleStrict(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300"
+                  />
+                  Strict (do not let other students sit here)
+                </label>
+                <button
+                  type="button"
+                  onClick={addPlacementRule}
+                  disabled={!ruleTargetValue.trim() || selectedRooms.length === 0}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Add Rule
+                </button>
+              </div>
+              {usingDefaultRules && effectiveRules.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800 ring-1 ring-blue-100">
+                  <span>Default rules are active: batch 24 → fixed sides + front/back chairs, batch 26 → fixed center (strict).</span>
+                  <button type="button" onClick={() => onChange({ ...draft, placementRules: [] })} className="font-medium text-blue-900 underline">
+                    Remove defaults
+                  </button>
+                </div>
+              )}
+              {effectiveRules.length > 0 ? (
+                <div className="flex max-h-[180px] flex-wrap gap-2 overflow-auto">
+                  {effectiveRules.map((rule, index) => {
                     const roomName = rooms.find((r) => r.id === rule.roomId)?.name ?? 'Room'
                     const scope = rule.scopeType === 'room' ? 'Whole room' : `Sitting ${rule.sectionIndex ?? 1}`
+                    const zoneLabel =
+                      rule.zone === 'fixed'
+                        ? 'Fixed seats'
+                        : rule.zone === 'frontDynamic'
+                          ? 'Front chair'
+                          : rule.zone === 'backDynamic'
+                            ? 'Back chair'
+                            : ''
                     return (
-                      <span key={`${rule.targetKind}-${rule.targetValue}-${rule.roomId}-${rule.scopeType}-${rule.sectionIndex ?? 0}-${rule.position}-${index}`} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700">
+                      <span key={`${rule.targetKind}-${rule.targetValue}-${rule.roomId}-${rule.scopeType}-${rule.sectionIndex ?? 0}-${rule.zone ?? ''}-${rule.position}-${index}`} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${rule.strict ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200' : 'bg-slate-100 text-slate-700'}`}>
                         <span className="font-medium">{rule.targetKind}:</span>
                         <span>{rule.targetValue}</span>
-                        <span className="text-slate-400">·</span>
+                        <span className="opacity-50">·</span>
                         <span>{roomName}</span>
-                        <span className="text-slate-400">·</span>
-                        <span>{scope}</span>
-                        <span className="text-slate-400">→</span>
+                        <span className="opacity-50">·</span>
+                        <span>{scope}{zoneLabel ? ` · ${zoneLabel}` : ''}</span>
+                        <span className="opacity-50">→</span>
                         <span className="capitalize">{rule.position}</span>
-                        <button type="button" onClick={() => removePlacementRule(index)} className="ml-1 text-slate-500 hover:text-rose-600">×</button>
+                        {rule.strict && <span className="rounded bg-amber-200/70 px-1.5 text-xs font-semibold uppercase">Strict</span>}
+                        <button type="button" onClick={() => removePlacementRule(index)} className="ml-1 opacity-60 hover:opacity-100 hover:text-rose-600">×</button>
                       </span>
                     )
                   })}
                 </div>
               ) : (
-                <p className="text-xs text-slate-500">No placement rules. Seating will use normal mixing.</p>
+                <p className="text-xs text-slate-500">No placement rules. Seating will use normal class-block filling.</p>
+              )}
+              {!usingDefaultRules && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...draft, placementRules: undefined })}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-700"
+                >
+                  Reset to default rules (24 sides / 26 center / on-chair)
+                </button>
               )}
             </div>
           </div>

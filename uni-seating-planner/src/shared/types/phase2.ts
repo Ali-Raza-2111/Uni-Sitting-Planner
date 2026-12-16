@@ -122,13 +122,20 @@ export interface PlacementRule {
   roomId: string
   scopeType: PlacementScopeType
   sectionIndex?: number
+  /** Optional zone filter (fixed / frontDynamic / backDynamic). */
+  zone?: AllocationZone
   position: PlacementPosition
+  /** Hard rule: only matching students may occupy these seats. */
+  strict?: boolean
 }
 
 export interface SlotConfig {
   classes: SlotClassConfig[]
   roomIds: string[]
+  /** undefined = built-in default rules (24 sides / 26 center / on-chair). */
   placementRules?: PlacementRule[]
+  /** Marks configs saved with the configurable rules format (v2). */
+  placementRulesVersion?: number
 }
 
 export interface ExamSession {

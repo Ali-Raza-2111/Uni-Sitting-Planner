@@ -24,7 +24,7 @@ import type {
   SlotAllocation
 } from '@shared/types/phase2'
 import type { Room } from '@shared/types/room'
-import { addDropRecordMatchesClass, formatLongDate, formatShortDate } from '@shared/utils/phase2'
+import { addDropRecordMatchesClass, buildDefaultPlacementRules, formatLongDate, formatShortDate, resolveClassRoster } from '@shared/utils/phase2'
 import { errorMessage } from '../lib/errors'
 import { buildOfficialPdfHtml } from '../pdf/officialPdf'
 import SlotEditor, { type SlotDraft } from './SlotEditor'
@@ -286,7 +286,7 @@ function ScheduleTab({
       timeSlot: '',
       classes: [],
       roomIds: [],
-      placementRules: []
+      placementRules: undefined
     })
     setError(null)
     setNotice(null)
@@ -299,7 +299,7 @@ function ScheduleTab({
       timeSlot: slot.timeSlot,
       classes: slot.config.classes.map((cls) => ({ ...cls })),
       roomIds: [...slot.config.roomIds],
-      placementRules: (slot.config.placementRules ?? []).map((r) => ({ ...r }))
+      placementRules: slot.config.placementRules ? slot.config.placementRules.map((r) => ({ ...r })) : undefined
     })
     setSelectedSlotId(slot.id)
     setError(null)
@@ -322,7 +322,11 @@ function ScheduleTab({
         sessionId: selectedSessionId,
         examDate: draft.examDate,
         timeSlot: draft.timeSlot.trim(),
-        config: { classes: draft.classes, roomIds: draft.roomIds, placementRules: draft.placementRules ?? [] }
+        config: {
+          classes: draft.classes,
+          roomIds: draft.roomIds,
+          ...(draft.placementRules !== undefined ? { placementRules: draft.placementRules } : {})
+        }
       })
       setSlots(saved.slots)
       setAllocations((prev) => {
@@ -803,20 +807,45 @@ function ScheduleTab({
                         </span>
                       ))}
                     </div>
-                    {(selectedSlot.config.placementRules ?? []).length > 0 && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Placement:</span>
-                        {(selectedSlot.config.placementRules ?? []).map((rule, idx) => {
-                          const roomName = rooms.find((r) => r.id === rule.roomId)?.name ?? 'Room'
-                          const scope = rule.scopeType === 'room' ? 'Whole room' : `Sitting ${rule.sectionIndex ?? 1}`
-                          return (
-                            <span key={`${rule.targetKind}-${rule.targetValue}-${rule.roomId}-${idx}`} className="rounded-md bg-amber-50 px-2 py-0.5 text-[12px] font-medium text-amber-800 ring-1 ring-amber-200">
-                              {rule.targetKind}: {rule.targetValue} · {roomName} · {scope} → {rule.position}
-                            </span>
-                          )
-                        })}
-                      </div>
-                    )}
+                    {(() => {
+                      const slotRooms = rooms.filter((room) => selectedSlot.config.roomIds.includes(room.id))
+                      const batchCodeSet = new Set<string>()
+                      for (const cls of selectedSlot.config.classes) {
+                        const roster = resolveClassRoster(
+                          cls,
+                          students,
+                          addDrop,
+                          academic.sections,
+                          academic.programs
+                        )
+                        for (const student of roster) {
+                          const code = String(student.batchCode ?? '').trim().toLowerCase()
+                          if (!code) continue
+                          batchCodeSet.add(code)
+                          const prefix = code.split('-')[0]
+                          if (prefix) batchCodeSet.add(prefix)
+                        }
+                      }
+                      const rules = selectedSlot.config.placementRules !== undefined
+                        ? selectedSlot.config.placementRules
+                        : buildDefaultPlacementRules(slotRooms, [...batchCodeSet])
+                      if (rules.length === 0) return null
+                      return (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Placement:</span>
+                          {rules.map((rule, idx) => {
+                            const roomName = rooms.find((r) => r.id === rule.roomId)?.name ?? 'Room'
+                            const scope = rule.scopeType === 'room' ? 'Whole room' : `Sitting ${rule.sectionIndex ?? 1}`
+                            const chair = rule.zone === 'fixed' ? ' · Fixed seats' : rule.zone === 'frontDynamic' ? ' · Front chair' : rule.zone === 'backDynamic' ? ' · Back chair' : ''
+                            return (
+                              <span key={`${rule.targetKind}-${rule.targetValue}-${rule.roomId}-${idx}`} className={`rounded-md px-2 py-1 text-xs font-medium ring-1 ${rule.strict ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-slate-50 text-slate-700 ring-slate-200'}`}>
+                                {rule.targetKind}: {rule.targetValue} · {roomName} · {scope}{chair} → {rule.position}{rule.strict ? ' (strict)' : ''}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )
+                    })()}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
