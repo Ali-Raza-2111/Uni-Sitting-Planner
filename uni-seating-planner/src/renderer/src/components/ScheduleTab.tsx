@@ -25,6 +25,7 @@ import type {
 } from '@shared/types/phase2'
 import type { Room } from '@shared/types/room'
 import { addDropRecordMatchesClass, buildDefaultPlacementRules, formatLongDate, formatShortDate, resolveClassRoster } from '@shared/utils/phase2'
+import { groupPlacementRules, placementRuleRoomLabel } from '@shared/utils/placementRules'
 import { errorMessage } from '../lib/errors'
 import { buildOfficialPdfHtml } from '../pdf/officialPdf'
 import SlotEditor, { type SlotDraft } from './SlotEditor'
@@ -833,13 +834,17 @@ function ScheduleTab({
                       return (
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Placement:</span>
-                          {rules.map((rule, idx) => {
-                            const roomName = rooms.find((r) => r.id === rule.roomId)?.name ?? 'Room'
-                            const scope = rule.scopeType === 'room' ? 'Whole room' : `Sitting ${rule.sectionIndex ?? 1}`
-                            const chair = rule.zone === 'fixed' ? ' · Fixed seats' : rule.zone === 'frontDynamic' ? ' · Front chair' : rule.zone === 'backDynamic' ? ' · Back chair' : ''
+                          {groupPlacementRules(rules).map((group) => {
+                            const roomLabel = placementRuleRoomLabel(
+                              group.roomIds,
+                              selectedSlot.config.roomIds,
+                              rooms
+                            )
+                            const scope = group.scopeType === 'room' ? 'All sittings' : `Sitting ${group.sectionIndex ?? 1}`
+                            const chair = group.zone === 'fixed' ? ' · Fixed seats' : group.zone === 'frontDynamic' ? ' · Front chair' : group.zone === 'backDynamic' ? ' · Back chair' : ''
                             return (
-                              <span key={`${rule.targetKind}-${rule.targetValue}-${rule.roomId}-${idx}`} className={`rounded-md px-2 py-1 text-xs font-medium ring-1 ${rule.strict ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-slate-50 text-slate-700 ring-slate-200'}`}>
-                                {rule.targetKind}: {rule.targetValue} · {roomName} · {scope}{chair} → {rule.position}{rule.strict ? ' (strict)' : ''}
+                              <span key={group.key} className={`rounded-md px-2 py-1 text-xs font-medium ring-1 ${group.strict ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-slate-50 text-slate-700 ring-slate-200'}`}>
+                                {group.targetKind}: {group.targetValue} · {roomLabel} · {scope}{chair} → {group.position}{group.strict ? ' (strict)' : ''}
                               </span>
                             )
                           })}
