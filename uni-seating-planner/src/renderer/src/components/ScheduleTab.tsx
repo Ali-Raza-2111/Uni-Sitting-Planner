@@ -42,6 +42,15 @@ type ConfirmRequest =
   | { kind: 'delete-slot'; slotId: string; timeSlot: string }
   | { kind: 'delete-session'; sessionId: string; title: string }
   | { kind: 'regenerate-slot' }
+  | { kind: 'regenerate-room'; roomId: string; roomName: string }
+  | {
+      kind: 'regenerate-column'
+      roomId: string
+      roomName: string
+      sectionIndex: number
+      zone: 'frontDynamic' | 'fixed' | 'backDynamic'
+      col: number
+    }
 
 const inputClass =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-900'
@@ -276,7 +285,8 @@ function ScheduleTab({
       examDate: selectedSlot?.examDate ?? todayIso(),
       timeSlot: '',
       classes: [],
-      roomIds: []
+      roomIds: [],
+      placementRules: []
     })
     setError(null)
     setNotice(null)
@@ -288,7 +298,8 @@ function ScheduleTab({
       examDate: slot.examDate,
       timeSlot: slot.timeSlot,
       classes: slot.config.classes.map((cls) => ({ ...cls })),
-      roomIds: [...slot.config.roomIds]
+      roomIds: [...slot.config.roomIds],
+      placementRules: (slot.config.placementRules ?? []).map((r) => ({ ...r }))
     })
     setSelectedSlotId(slot.id)
     setError(null)
@@ -311,7 +322,7 @@ function ScheduleTab({
         sessionId: selectedSessionId,
         examDate: draft.examDate,
         timeSlot: draft.timeSlot.trim(),
-        config: { classes: draft.classes, roomIds: draft.roomIds }
+        config: { classes: draft.classes, roomIds: draft.roomIds, placementRules: draft.placementRules ?? [] }
       })
       setSlots(saved.slots)
       setAllocations((prev) => {
@@ -372,6 +383,72 @@ function ScheduleTab({
     setConfirmRequest({ kind: 'regenerate-slot' })
   }
 
+  function requestRegenerateRoom(roomId: string, roomName: string): void {
+    if (!selectedSlotId || busy) return
+    setConfirmRequest({ kind: 'regenerate-room', roomId, roomName })
+  }
+
+  function requestRegenerateColumn(
+    roomId: string,
+    roomName: string,
+    sectionIndex: number,
+    zone: 'frontDynamic' | 'fixed' | 'backDynamic',
+    col: number
+  ): void {
+    if (!selectedSlotId || busy) return
+    setConfirmRequest({
+      kind: 'regenerate-column',
+      roomId,
+      roomName,
+      sectionIndex,
+      zone,
+      col
+    })
+  }
+
+  async function regenerateRoom(roomId: string): Promise<void> {
+    if (!selectedSlotId) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const result = await window.phase2.slots.regenerateRoom(selectedSlotId, roomId)
+      setAllocations((prev) => ({ ...prev, [selectedSlotId]: result }))
+      setSelectedRoomId(roomId)
+      setNotice('Room seating regenerated.')
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function regenerateColumn(
+    roomId: string,
+    sectionIndex: number,
+    zone: 'frontDynamic' | 'fixed' | 'backDynamic',
+    col: number
+  ): Promise<void> {
+    if (!selectedSlotId) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const result = await window.phase2.slots.regenerateColumn(selectedSlotId, roomId, {
+        sectionIndex,
+        zone,
+        col
+      })
+      setAllocations((prev) => ({ ...prev, [selectedSlotId]: result }))
+      setSelectedRoomId(roomId)
+      setNotice('Column seating regenerated.')
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function requestDeleteSlot(slot: ExamSlot): void {
     if (busy) return
     setConfirmRequest({ kind: 'delete-slot', slotId: slot.id, timeSlot: slot.timeSlot })
@@ -411,6 +488,10 @@ function ScheduleTab({
       void performDeleteSession(request.sessionId)
     } else if (request.kind === 'delete-slot') {
       void performDeleteSlot(request.slotId)
+    } else if (request.kind === 'regenerate-room') {
+      void regenerateRoom(request.roomId)
+    } else if (request.kind === 'regenerate-column') {
+      void regenerateColumn(request.roomId, request.sectionIndex, request.zone, request.col)
     } else if (selectedSlotId) {
       void generateExisting()
     }
@@ -722,6 +803,20 @@ function ScheduleTab({
                         </span>
                       ))}
                     </div>
+                    {(selectedSlot.config.placementRules ?? []).length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Placement:</span>
+                        {(selectedSlot.config.placementRules ?? []).map((rule, idx) => {
+                          const roomName = rooms.find((r) => r.id === rule.roomId)?.name ?? 'Room'
+                          const scope = rule.scopeType === 'room' ? 'Whole room' : `Sitting ${rule.sectionIndex ?? 1}`
+                          return (
+                            <span key={`${rule.targetKind}-${rule.targetValue}-${rule.roomId}-${idx}`} className="rounded-md bg-amber-50 px-2 py-0.5 text-[12px] font-medium text-amber-800 ring-1 ring-amber-200">
+                              {rule.targetKind}: {rule.targetValue} · {roomName} · {scope} → {rule.position}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -779,6 +874,15 @@ function ScheduleTab({
                           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
                         >
                           <RefreshCw size={13} /> Regenerate Seating
+                        </button>
+                        <button
+                          onClick={() =>
+                            activeRoom && requestRegenerateRoom(activeRoom.roomId, activeRoom.roomName)
+                          }
+                          disabled={!activeRoom || busy}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          <RefreshCw size={13} /> Regenerate Room
                         </button>
                         <button
                           onClick={() => void exportPdf('room')}
@@ -977,7 +1081,20 @@ function ScheduleTab({
                         )}
                       </div>
                       <div className="overflow-auto p-4">
-                        <SeatingRoomView room={activeRoom} highlightRegNo={highlightRegNo} />
+                        <SeatingRoomView
+                          room={activeRoom}
+                          highlightRegNo={highlightRegNo}
+                          canRegenerate={!busy}
+                          onRegenerateColumn={(sectionIndex, zone, col) =>
+                            requestRegenerateColumn(
+                              activeRoom.roomId,
+                              activeRoom.roomName,
+                              sectionIndex,
+                              zone,
+                              col
+                            )
+                          }
+                        />
                       </div>
                       <div className="flex flex-wrap gap-2 border-t border-slate-200 px-4 py-2">
                         {activeRoom.classCounts.map((item) => (
@@ -1070,7 +1187,11 @@ function ScheduleTab({
                   ? 'Delete Date Sheet Slot?'
                   : confirmRequest.kind === 'delete-session'
                     ? 'Delete Session?'
-                    : 'Regenerate Seating?'}
+                    : confirmRequest.kind === 'regenerate-room'
+                      ? 'Regenerate Room?'
+                      : confirmRequest.kind === 'regenerate-column'
+                          ? 'Regenerate Column?'
+                          : 'Regenerate Seating?'}
               </h3>
               <button
                 onClick={() => setConfirmRequest(null)}
@@ -1103,6 +1224,20 @@ function ScheduleTab({
                   from the latest roster.
                 </p>
               )}
+              {confirmRequest.kind === 'regenerate-room' && (
+                <p>
+                  Regenerate seating for{' '}
+                  <span className="font-semibold text-slate-900">{confirmRequest.roomName}</span>?
+                  Only students in this room will be reshuffled.
+                </p>
+              )}
+              {confirmRequest.kind === 'regenerate-column' && (
+                <p>
+                  Regenerate this column in{' '}
+                  <span className="font-semibold text-slate-900">{confirmRequest.roomName}</span>?
+                  Only students in the selected column will be reshuffled.
+                </p>
+              )}
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3">
               <button
@@ -1115,16 +1250,20 @@ function ScheduleTab({
                 onClick={runConfirmRequest}
                 disabled={busy}
                 className={`rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 ${
-                  confirmRequest.kind === 'regenerate-slot'
-                    ? 'bg-blue-900 hover:bg-blue-950'
-                    : 'bg-rose-600 hover:bg-rose-700'
+                  confirmRequest.kind === 'delete-slot' || confirmRequest.kind === 'delete-session'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-blue-900 hover:bg-blue-950'
                 }`}
               >
                 {confirmRequest.kind === 'delete-slot'
                   ? 'Delete Slot'
                   : confirmRequest.kind === 'delete-session'
                     ? 'Delete Session'
-                    : 'Regenerate'}
+                    : confirmRequest.kind === 'regenerate-room'
+                      ? 'Regenerate Room'
+                      : confirmRequest.kind === 'regenerate-column'
+                        ? 'Regenerate Column'
+                        : 'Regenerate'}
               </button>
             </div>
           </div>

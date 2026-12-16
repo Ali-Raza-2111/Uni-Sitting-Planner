@@ -68,6 +68,10 @@ const phase2: Phase2Api = {
     save: (input) => ipcRenderer.invoke('phase2:slots:save', input),
     delete: (id) => ipcRenderer.invoke('phase2:slots:delete', id),
     generate: (slotId) => ipcRenderer.invoke('phase2:slots:generate', slotId),
+    regenerateRoom: (slotId, roomId) =>
+      ipcRenderer.invoke('phase2:slots:regenerateRoom', slotId, roomId),
+    regenerateColumn: (slotId, roomId, column) =>
+      ipcRenderer.invoke('phase2:slots:regenerateColumn', slotId, roomId, column),
     getAllocation: (slotId) => ipcRenderer.invoke('phase2:slots:getAllocation', slotId),
     getAllSessionAllocations: (sessionId) =>
       ipcRenderer.invoke('phase2:slots:getAllSessionAllocations', sessionId)

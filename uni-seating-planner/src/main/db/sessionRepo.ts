@@ -6,15 +6,23 @@ import { getAllRooms } from './roomRepo'
 import type {
   ExamSession,
   ExamSlot,
+  PlacementRule,
   RosterStudent,
   RoomSeating,
   SeatAssignment,
+  SeatColumnKey,
   SlotAllocation,
   SlotClassConfig,
   SlotConfig,
   SlotInput
 } from '../../shared/types/phase2'
-import { allocateSlot, resolveSlotRoster, roomCapacity } from '../../shared/utils/phase2'
+import {
+  allocateRoomOnly,
+  allocateSlot,
+  regenerateRoomColumnAllocation,
+  resolveSlotRoster,
+  roomCapacity
+} from '../../shared/utils/phase2'
 
 function text(value: unknown): string {
   return value == null ? '' : String(value)
@@ -41,7 +49,39 @@ function sanitizeConfig(raw: unknown): SlotConfig {
   const roomIds = Array.isArray(value.roomIds)
     ? [...new Set(value.roomIds.map((id) => String(id ?? '').trim()).filter(Boolean))]
     : []
-  return { classes, roomIds }
+  const rawRules = (value as { placementRules?: unknown }).placementRules
+  const placementRules: PlacementRule[] = Array.isArray(rawRules)
+    ? (rawRules
+        .map((r): PlacementRule | null => {
+          const rec = (r ?? {}) as Record<string, unknown>
+          const targetKind =
+            rec.targetKind === 'program'
+              ? 'program'
+              : rec.targetKind === 'batch'
+                ? 'batch'
+                : rec.targetKind === 'class'
+                  ? 'class'
+                  : null
+          const targetValue = String(rec.targetValue ?? '').trim()
+          const roomId = String(rec.roomId ?? '').trim()
+          const scopeType = rec.scopeType === 'section' ? 'section' : rec.scopeType === 'room' ? 'room' : null
+          const sectionIndexRaw = Number(rec.sectionIndex)
+          const sectionIndex = Number.isFinite(sectionIndexRaw) && sectionIndexRaw > 0 ? Math.floor(sectionIndexRaw) : undefined
+          const position =
+            rec.position === 'center'
+              ? 'center'
+              : rec.position === 'side'
+                ? 'side'
+                : rec.position === 'whole'
+                  ? 'whole'
+                  : null
+          if (!targetKind || !targetValue || !roomId || !scopeType || !position) return null
+          if (scopeType === 'section' && !sectionIndex) return null
+          return { targetKind, targetValue, roomId, scopeType, ...(sectionIndex ? { sectionIndex } : {}), position }
+        })
+        .filter((r) => r !== null) as PlacementRule[])
+    : []
+  return { classes, roomIds, placementRules }
 }
 
 function parseConfig(value: string): SlotConfig {
@@ -401,4 +441,112 @@ export function getAllSessionAllocations(sessionId: string): SlotAllocation[] {
       }
     })
     .filter((item): item is SlotAllocation => Boolean(item))
+}
+
+function persistAllocation(allocation: SlotAllocation): void {
+  const db = getDb()
+  db.exec('BEGIN')
+  try {
+    db.prepare('DELETE FROM seat_allocations WHERE slot_id = ?').run(allocation.slotId)
+    db.prepare('DELETE FROM slot_allocations WHERE slot_id = ?').run(allocation.slotId)
+    db.prepare(
+      `INSERT INTO slot_allocations (slot_id, session_id, generated_at, allocation_json)
+       VALUES (?, ?, ?, ?)`
+    ).run(allocation.slotId, allocation.sessionId, allocation.generatedAt, JSON.stringify(allocation))
+
+    const insertSeat = db.prepare(
+      `INSERT INTO seat_allocations
+        (slot_id, session_id, room_id, room_name, seat_id, bench_id, section_index, zone,
+         row_num, col_num, reg_no, student_name, class_label, subject_name, paper_group,
+         is_repeat_add)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    for (const room of allocation.rooms) {
+      for (const seat of room.seats) {
+        const student = seat.student
+        if (!student) continue
+        insertSeat.run(
+          allocation.slotId,
+          allocation.sessionId,
+          room.roomId,
+          room.roomName,
+          seat.seatId,
+          seat.benchId,
+          seat.sectionIndex,
+          seat.zone,
+          seat.row,
+          seat.col,
+          student.regNo,
+          student.name,
+          student.classLabel,
+          student.subjectName,
+          student.paperGroup,
+          student.isRepeatAdd ? 1 : 0
+        )
+      }
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
+function recomputeAllocationTotals(allocation: SlotAllocation): SlotAllocation {
+  const assignedCount = allocation.rooms.reduce((sum, room) => sum + room.assignedCount, 0)
+  const unassigned = Array.isArray(allocation.unassigned) ? allocation.unassigned : []
+  return {
+    ...allocation,
+    assignedCount,
+    totalStudents: assignedCount + unassigned.length,
+    generatedAt: new Date().toISOString()
+  }
+}
+
+export function regenerateSlotRoom(slotId: string, roomId: string): SlotAllocation {
+  const current = getAllocation(slotId)
+  if (!current) throw new Error('Generate seating first.')
+  const roomIndex = current.rooms.findIndex((room) => room.roomId === roomId)
+  if (roomIndex < 0) throw new Error('Room not found in this allocation.')
+  const target = current.rooms[roomIndex]
+  const roster = target.seats
+    .map((seat) => seat.student)
+    .filter((student): student is RosterStudent => Boolean(student))
+  if (roster.length <= 1) throw new Error('Not enough students in this room to regenerate.')
+
+  const regenerated = allocateRoomOnly(target.room, roster, current.config.placementRules ?? [])
+  const nextRooms = [...current.rooms]
+  nextRooms[roomIndex] = regenerated
+  const next = recomputeAllocationTotals({ ...current, rooms: nextRooms })
+  persistAllocation(next)
+  return next
+}
+
+export function regenerateSlotColumn(
+  slotId: string,
+  roomId: string,
+  key: SeatColumnKey
+): SlotAllocation {
+  const current = getAllocation(slotId)
+  if (!current) throw new Error('Generate seating first.')
+  const roomIndex = current.rooms.findIndex((room) => room.roomId === roomId)
+  if (roomIndex < 0) throw new Error('Room not found in this allocation.')
+  const target = current.rooms[roomIndex]
+
+  const colSeats = target.seats.filter(
+    (seat) =>
+      seat.sectionIndex === key.sectionIndex &&
+      seat.zone === key.zone &&
+      seat.col === key.col &&
+      !seat.blocked &&
+      seat.student
+  )
+  if (colSeats.length <= 1) throw new Error('Not enough students in this column to regenerate.')
+
+  const regeneratedRoom = regenerateRoomColumnAllocation(target, key)
+  const nextRooms = [...current.rooms]
+  nextRooms[roomIndex] = regeneratedRoom
+  const next = recomputeAllocationTotals({ ...current, rooms: nextRooms })
+  persistAllocation(next)
+  return next
 }

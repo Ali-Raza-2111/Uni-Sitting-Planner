@@ -4,6 +4,7 @@ import type {
   AcademicData,
   AddDropRecord,
   DbStudent,
+  PlacementRule,
   SlotClassConfig
 } from '@shared/types/phase2'
 import type { Room } from '@shared/types/room'
@@ -17,6 +18,7 @@ export interface SlotDraft {
   timeSlot: string
   classes: SlotClassConfig[]
   roomIds: string[]
+  placementRules: PlacementRule[]
 }
 
 interface Props {
@@ -48,6 +50,12 @@ export default function SlotEditor({
   onCancel
 }: Props): React.JSX.Element {
   const [query, setQuery] = useState('')
+  const [ruleTargetKind, setRuleTargetKind] = useState<'batch' | 'program' | 'class'>('batch')
+  const [ruleTargetValue, setRuleTargetValue] = useState('')
+  const [ruleRoomId, setRuleRoomId] = useState('')
+  const [ruleScopeType, setRuleScopeType] = useState<'room' | 'section'>('section')
+  const [ruleSectionIndex, setRuleSectionIndex] = useState<number>(1)
+  const [rulePosition, setRulePosition] = useState<'side' | 'center' | 'whole'>('side')
 
   const sectionRows = useMemo(() => {
     const programMap = new Map(academic.programs.map((program) => [program.id, program]))
@@ -89,6 +97,67 @@ export default function SlotEditor({
     [draft.classes, counts]
   )
 
+  const batchOptions = useMemo(
+    () =>
+      [...new Set(academic.batches.map((b) => b.batchCode.trim()).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+      ),
+    [academic.batches]
+  )
+  const programOptions = useMemo(
+    () =>
+      [...new Set(academic.programs.map((p) => p.programName.trim()).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b)
+      ),
+    [academic.programs]
+  )
+  const classOptions = useMemo(
+    () =>
+      [...new Set(academic.sections.map((s) => s.classLabel.trim()).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+      ),
+    [academic.sections]
+  )
+  const selectedRooms = useMemo(
+    () => rooms.filter((room) => draft.roomIds.includes(room.id)),
+    [rooms, draft.roomIds]
+  )
+  const ruleRoom = useMemo(
+    () => selectedRooms.find((r) => r.id === ruleRoomId) ?? selectedRooms[0] ?? null,
+    [selectedRooms, ruleRoomId]
+  )
+
+  function addPlacementRule(): void {
+    const roomId = (ruleRoomId && selectedRooms.some((r) => r.id === ruleRoomId) ? ruleRoomId : (selectedRooms[0]?.id ?? ''))
+    const targetValue = ruleTargetValue.trim()
+    if (!roomId || !targetValue) return
+    const sectionIndex = ruleScopeType === 'section' ? ruleSectionIndex : undefined
+    if (ruleScopeType === 'section' && !sectionIndex) return
+    const rule: PlacementRule = {
+      targetKind: ruleTargetKind,
+      targetValue,
+      roomId,
+      scopeType: ruleScopeType,
+      ...(sectionIndex ? { sectionIndex } : {}),
+      position: rulePosition
+    }
+    const exists = (draft.placementRules ?? []).some(
+      (r) =>
+        r.targetKind === rule.targetKind &&
+        r.targetValue.toLowerCase() === rule.targetValue.toLowerCase() &&
+        r.roomId === rule.roomId &&
+        r.scopeType === rule.scopeType &&
+        (r.sectionIndex ?? 0) === (rule.sectionIndex ?? 0) &&
+        r.position === rule.position
+    )
+    if (exists) return
+    onChange({ ...draft, placementRules: [...(draft.placementRules ?? []), rule] })
+  }
+
+  function removePlacementRule(index: number): void {
+    onChange({ ...draft, placementRules: (draft.placementRules ?? []).filter((_, i) => i !== index) })
+  }
+
   const duplicateRegs = useMemo(() => {
     const seen = new Map<string, number>()
     for (const cls of draft.classes) {
@@ -111,10 +180,6 @@ export default function SlotEditor({
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   }, [draft.classes, students, addDrop, academic])
 
-  const selectedRooms = useMemo(
-    () => rooms.filter((room) => draft.roomIds.includes(room.id)),
-    [rooms, draft.roomIds]
-  )
   const capacity = useMemo(() => roomCapacity(selectedRooms), [selectedRooms])
   const shortfall = Math.max(0, rosterCount - capacity)
   const capacityOk = draft.classes.length > 0 && selectedRooms.length > 0 && shortfall === 0
@@ -369,6 +434,89 @@ export default function SlotEditor({
         </div>
 
         <div className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-white">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Seat Placement Rules (Optional)</h3>
+                <p className="mt-0.5 text-xs text-slate-500">Place a batch/program/class in a room sitting: side, center, or whole sitting/room.</p>
+              </div>
+            </div>
+            <div className="space-y-3 p-3">
+              <div className="grid grid-cols-2 gap-2">
+                <select value={ruleTargetKind} onChange={(e) => { setRuleTargetKind(e.target.value as 'batch'|'program'|'class'); setRuleTargetValue('') }} className={inputClass}>
+                  <option value="batch">Batch</option>
+                  <option value="program">Program</option>
+                  <option value="class">Class</option>
+                </select>
+                <select value={ruleTargetValue} onChange={(e) => setRuleTargetValue(e.target.value)} className={inputClass}>
+                  <option value="">Select {ruleTargetKind}</option>
+                  {(ruleTargetKind === 'batch' ? batchOptions : ruleTargetKind === 'program' ? programOptions : classOptions).map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+                <select
+                  value={(ruleRoomId && selectedRooms.some((r) => r.id === ruleRoomId) ? ruleRoomId : (selectedRooms[0]?.id ?? ''))}
+                  onChange={(e) => { setRuleRoomId(e.target.value); setRuleSectionIndex(1) }}
+                  className={inputClass}
+                  disabled={selectedRooms.length === 0}
+                >
+                  <option value="">{selectedRooms.length === 0 ? 'Select rooms first' : 'Select room'}</option>
+                  {selectedRooms.map((room) => (
+                    <option key={room.id} value={room.id}>{room.name}</option>
+                  ))}
+                </select>
+                <select value={ruleScopeType} onChange={(e) => setRuleScopeType(e.target.value as 'room'|'section')} className={inputClass}>
+                  <option value="section">Specific Sitting</option>
+                  <option value="room">Whole Room</option>
+                </select>
+                {ruleScopeType === 'section' && (
+                  <select value={String(ruleSectionIndex)} onChange={(e) => setRuleSectionIndex(Number(e.target.value) || 1)} className={inputClass}>
+                    {(ruleRoom?.sections ?? []).map((sec) => (
+                      <option key={sec.id} value={sec.sectionIndex}>Sitting {sec.sectionIndex}{sec.label ? ` (${sec.label})` : ''}</option>
+                    ))}
+                    {(ruleRoom?.sections ?? []).length === 0 && <option value="1">Sitting 1</option>}
+                  </select>
+                )}
+                <select value={rulePosition} onChange={(e) => setRulePosition(e.target.value as 'side'|'center'|'whole')} className={inputClass}>
+                  <option value="side">Side columns</option>
+                  <option value="center">Center columns</option>
+                  <option value="whole">Whole (all seats)</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={addPlacementRule}
+                disabled={!ruleTargetValue.trim() || selectedRooms.length === 0}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Add Rule
+              </button>
+              {(draft.placementRules ?? []).length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {(draft.placementRules ?? []).map((rule, index) => {
+                    const roomName = rooms.find((r) => r.id === rule.roomId)?.name ?? 'Room'
+                    const scope = rule.scopeType === 'room' ? 'Whole room' : `Sitting ${rule.sectionIndex ?? 1}`
+                    return (
+                      <span key={`${rule.targetKind}-${rule.targetValue}-${rule.roomId}-${rule.scopeType}-${rule.sectionIndex ?? 0}-${rule.position}-${index}`} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700">
+                        <span className="font-medium">{rule.targetKind}:</span>
+                        <span>{rule.targetValue}</span>
+                        <span className="text-slate-400">·</span>
+                        <span>{roomName}</span>
+                        <span className="text-slate-400">·</span>
+                        <span>{scope}</span>
+                        <span className="text-slate-400">→</span>
+                        <span className="capitalize">{rule.position}</span>
+                        <button type="button" onClick={() => removePlacementRule(index)} className="ml-1 text-slate-500 hover:text-rose-600">×</button>
+                      </span>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">No placement rules. Seating will use normal mixing.</p>
+              )}
+            </div>
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
               <h3 className="text-sm font-semibold text-slate-900">Rooms</h3>

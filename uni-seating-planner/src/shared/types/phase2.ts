@@ -112,9 +112,23 @@ export interface SlotClassConfig {
   paperGroup: number
 }
 
+export type PlacementTargetKind = 'batch' | 'program' | 'class'
+export type PlacementPosition = 'side' | 'center' | 'whole'
+export type PlacementScopeType = 'room' | 'section'
+
+export interface PlacementRule {
+  targetKind: PlacementTargetKind
+  targetValue: string
+  roomId: string
+  scopeType: PlacementScopeType
+  sectionIndex?: number
+  position: PlacementPosition
+}
+
 export interface SlotConfig {
   classes: SlotClassConfig[]
   roomIds: string[]
+  placementRules?: PlacementRule[]
 }
 
 export interface ExamSession {
@@ -166,6 +180,12 @@ export interface SeatAssignment {
   col: number
   blocked?: boolean
   student: RosterStudent | null
+}
+
+export interface SeatColumnKey {
+  sectionIndex: number
+  zone: AllocationZone
+  col: number
 }
 
 export interface ClassCount {
@@ -343,6 +363,8 @@ export interface Phase2Api {
     save: (input: SlotInput) => Promise<{ slots: ExamSlot[]; slotId: string }>
     delete: (id: string) => Promise<ExamSlot[]>
     generate: (slotId: string) => Promise<SlotAllocation>
+    regenerateRoom: (slotId: string, roomId: string) => Promise<SlotAllocation>
+    regenerateColumn: (slotId: string, roomId: string, column: SeatColumnKey) => Promise<SlotAllocation>
     getAllocation: (slotId: string) => Promise<SlotAllocation | null>
     getAllSessionAllocations: (sessionId: string) => Promise<SlotAllocation[]>
   }

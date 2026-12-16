@@ -35,6 +35,8 @@ import {
   getAllSessionAllocations,
   listSessions,
   listSlots,
+  regenerateSlotColumn,
+  regenerateSlotRoom,
   renameSession,
   saveSlot
 } from './db/sessionRepo'
@@ -190,6 +192,18 @@ export function registerIpc(): void {
   ipcMain.handle('phase2:slots:save', async (_event, input: SlotInput) => saveSlot(input))
   ipcMain.handle('phase2:slots:delete', async (_event, id: string) => deleteSlot(id))
   ipcMain.handle('phase2:slots:generate', async (_event, slotId: string) => generateSlot(slotId))
+  ipcMain.handle('phase2:slots:regenerateRoom', async (_event, slotId: string, roomId: string) =>
+    regenerateSlotRoom(slotId, roomId)
+  )
+  ipcMain.handle(
+    'phase2:slots:regenerateColumn',
+    async (
+      _event,
+      slotId: string,
+      roomId: string,
+      column: { sectionIndex: number; zone: 'frontDynamic' | 'fixed' | 'backDynamic'; col: number }
+    ) => regenerateSlotColumn(slotId, roomId, column)
+  )
   ipcMain.handle('phase2:slots:getAllocation', async (_event, slotId: string) =>
     getAllocation(slotId)
   )

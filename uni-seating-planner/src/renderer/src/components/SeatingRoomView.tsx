@@ -5,6 +5,8 @@ import type { RoomSection, ZoneType } from '@shared/types/room'
 interface Props {
   room: RoomSeating
   highlightRegNo: string | null
+  onRegenerateColumn?: (sectionIndex: number, zone: ZoneType, col: number) => void
+  canRegenerate?: boolean
 }
 
 const ZONE_LABEL: Record<ZoneType, string> = {
@@ -64,13 +66,17 @@ function DynamicBlock({
   section,
   zone,
   highlightRegNo,
-  byId
+  byId,
+  onRegenerateColumn,
+  canRegenerate
 }: {
   room: RoomSeating
   section: RoomSection
   zone: Extract<ZoneType, 'frontDynamic' | 'backDynamic'>
   highlightRegNo: string | null
   byId: Map<string, SeatAssignment>
+  onRegenerateColumn?: (sectionIndex: number, zone: ZoneType, col: number) => void
+  canRegenerate?: boolean
 }): React.JSX.Element | null {
   const config = section[zone]
   if (!config?.enabled || config.rows <= 0 || config.columns <= 0) return null
@@ -107,21 +113,41 @@ function DynamicBlock({
         <table className="border-collapse">
           <tbody>
             <tr>
-              {Array.from({ length: config.columns }, (_, i) => (
+              {Array.from({ length: config.columns }, (_, i) => {
+                const colNumber = i + 1
+                const colHasStudents = Array.from({ length: config.rows }, (_, rowIndex) =>
+                  byId.get(seatId(section.sectionIndex, zone, rowIndex + 1, colNumber))
+                ).some((seat) => seat?.student)
+                return (
                 <th
                   key={`on-${i}`}
                   className="border border-slate-200 bg-slate-50 px-1 py-0.5 text-[12px] font-semibold text-slate-600"
                 >
-                  On-Chair
+                  <div className="flex flex-col items-center gap-0.5">
+                    <span>On-Chair</span>
+                    {onRegenerateColumn && (
+                      <button
+                        type="button"
+                        disabled={!canRegenerate || !colHasStudents}
+                        onClick={() => onRegenerateColumn(section.sectionIndex, zone, colNumber)}
+                        className="rounded px-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
+                        title="Regenerate this column"
+                      >
+                        ↻
+                      </button>
+                    )}
+                  </div>
                 </th>
-              ))}
+              )})}
             </tr>
-            {Array.from({ length: config.rows }, (_, rowIndex) => (
+            {Array.from({ length: config.rows }, (_, rowIndex) => {
+              const rowNumber = rowIndex + 1
+              const rowSeats = Array.from({ length: config.columns }, (_, colIndex) =>
+                byId.get(seatId(section.sectionIndex, zone, rowNumber, colIndex + 1))
+              )
+              return (
               <tr key={`dyn-${zone}-${rowIndex}`}>
-                {Array.from({ length: config.columns }, (_, colIndex) => {
-                  const seat = byId.get(
-                    seatId(section.sectionIndex, zone, rowIndex + 1, colIndex + 1)
-                  )
+                {rowSeats.map((seat, colIndex) => {
                   const highlight =
                     !!highlightRegNo && seat?.student?.regNo === highlightRegNo
                   return (
@@ -133,8 +159,9 @@ function DynamicBlock({
                     />
                   )
                 })}
+
               </tr>
-            ))}
+            )})}
           </tbody>
         </table>
       </div>
@@ -144,7 +171,9 @@ function DynamicBlock({
 
 export default function SeatingRoomView({
   room,
-  highlightRegNo
+  highlightRegNo,
+  onRegenerateColumn,
+  canRegenerate
 }: Props): React.JSX.Element {
   const byId = useMemo(() => new Map(room.seats.map((seat) => [seat.seatId, seat])), [room.seats])
   const sections = useMemo(
@@ -182,6 +211,8 @@ export default function SeatingRoomView({
           zone="frontDynamic"
           highlightRegNo={highlightRegNo}
           byId={byId}
+          onRegenerateColumn={onRegenerateColumn}
+          canRegenerate={canRegenerate}
         />
       ))}
 
@@ -199,13 +230,30 @@ export default function SeatingRoomView({
                   {fixedSections.map((section, sectionIndex) => (
                     <Fragment key={`head-${section.id}`}>
                       {Array.from({ length: section.fixed.columns }, (_, colIndex) => {
-                        const labels = columnLabels(section, colIndex + 1)
+                        const colNumber = colIndex + 1
+                        const labels = columnLabels(section, colNumber)
+                        const colHasStudents = Array.from({ length: fixedRows }, (_, rowIndex) =>
+                          byId.get(seatId(section.sectionIndex, 'fixed', rowIndex + 1, colNumber))
+                        ).some((seat) => seat?.student)
                         return (
                           <th
                             key={`head-${section.id}-${colIndex}`}
                             className="border border-slate-300 bg-slate-50 px-1 py-1 text-[12px] font-semibold leading-tight text-slate-700"
                           >
-                            {labels.length > 0 ? labels.join(' / ') : '—'}
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span>{labels.length > 0 ? labels.join(' / ') : '—'}</span>
+                              {onRegenerateColumn && (
+                                <button
+                                  type="button"
+                                  disabled={!canRegenerate || !colHasStudents}
+                                  onClick={() => onRegenerateColumn(section.sectionIndex, 'fixed', colNumber)}
+                                  className="rounded px-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
+                                  title="Regenerate this column"
+                                >
+                                  ↻
+                                </button>
+                              )}
+                            </div>
                           </th>
                         )
                       })}
@@ -219,10 +267,12 @@ export default function SeatingRoomView({
                       )}
                     </Fragment>
                   ))}
+
                 </tr>
               </thead>
               <tbody>
-                {Array.from({ length: fixedRows }, (_, rowIndex) => (
+                {Array.from({ length: fixedRows }, (_, rowIndex) => {
+                  return (
                   <tr key={`fixed-row-${rowIndex}`}>
                     {fixedSections.map((section, sectionIndex) => (
                       <Fragment key={`fixed-${rowIndex}-${section.id}`}>
@@ -251,8 +301,9 @@ export default function SeatingRoomView({
                         )}
                       </Fragment>
                     ))}
+
                   </tr>
-                ))}
+                )})}
               </tbody>
             </table>
           </div>
@@ -267,6 +318,8 @@ export default function SeatingRoomView({
           zone="backDynamic"
           highlightRegNo={highlightRegNo}
           byId={byId}
+          onRegenerateColumn={onRegenerateColumn}
+          canRegenerate={canRegenerate}
         />
       ))}
     </div>
