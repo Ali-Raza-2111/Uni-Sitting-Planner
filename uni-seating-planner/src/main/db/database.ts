@@ -222,6 +222,43 @@ function tableColumns(database: DatabaseSync, table: string): Set<string> {
   return new Set(rows.map((row) => String(row.name ?? '')))
 }
 
+function migrateRoomDynamicAisles(database: DatabaseSync): void {
+  const done = database
+    .prepare(`SELECT value FROM meta WHERE key = 'room_dynamic_aisles_v1'`)
+    .get()
+  if (done) return
+  const rows = database
+    .prepare(
+      `SELECT id, name, aisle_count, sections_json, created_at, updated_at FROM rooms`
+    )
+    .all() as Array<Record<string, unknown>>
+  const update = database.prepare(`UPDATE rooms SET sections_json = ? WHERE id = ?`)
+  for (const row of rows) {
+    let parsedSections: unknown
+    try {
+      parsedSections = JSON.parse(String(row.sections_json ?? '[]'))
+    } catch {
+      continue
+    }
+    if (!Array.isArray(parsedSections)) continue
+    const room = normalizeRoom({
+      id: String(row.id ?? ''),
+      name: String(row.name ?? ''),
+      aisleCount: Number(row.aisle_count ?? 0) || 0,
+      sections: parsedSections as Room['sections'],
+      createdAt: String(row.created_at ?? ''),
+      updatedAt: String(row.updated_at ?? '')
+    })
+    const nextSections = JSON.stringify(room.sections)
+    if (nextSections !== String(row.sections_json ?? '')) {
+      update.run(nextSections, String(row.id))
+    }
+  }
+  database
+    .prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('room_dynamic_aisles_v1', '1')`)
+    .run()
+}
+
 function migrateRosterSchema(database: DatabaseSync): void {
   // Remove legacy add/drop alias table (aliases removed — mapping is direct only).
   database.exec('DROP TABLE IF EXISTS add_drop_aliases')
@@ -299,6 +336,7 @@ export async function initDatabase(): Promise<DatabaseSync> {
     opening.exec(SCHEMA)
     migrateRosterSchema(opening)
     await migratePhase1Rooms(opening)
+    migrateRoomDynamicAisles(opening)
     return opening
   } catch (err) {
     try {

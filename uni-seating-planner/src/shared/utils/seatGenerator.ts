@@ -53,6 +53,12 @@ function makeZoneConfig(overrides?: Partial<SeatZoneConfig>): SeatZoneConfig {
   }
 }
 
+/** Front/back chairs always have an aisle gap between every column. */
+export function fullInternalAisles(columns: number): number[] {
+  const cols = Math.max(0, Math.floor(Number(columns) || 0))
+  return Array.from({ length: Math.max(0, cols - 1) }, (_, i) => i + 1)
+}
+
 export function sectionLabel(index: number, total: number): string {
   if (total === 1) return 'Sitting 1'
   if (total === 2) return index === 1 ? 'Sitting 1 (Left)' : 'Sitting 2 (Right)'
@@ -64,9 +70,9 @@ export function createDefaultSection(index: number, total: number): RoomSection 
     id: uuidv4(),
     sectionIndex: index,
     label: sectionLabel(index, total),
-    frontDynamic: makeZoneConfig({ enabled: false, rows: 1, columns: 3 }),
+    frontDynamic: makeZoneConfig({ enabled: false, rows: 1, columns: 3, internalAisles: fullInternalAisles(3) }),
     fixed: makeZoneConfig({ enabled: true, rows: 5, columns: 3 }),
-    backDynamic: makeZoneConfig({ enabled: false, rows: 1, columns: 3 })
+    backDynamic: makeZoneConfig({ enabled: false, rows: 1, columns: 3, internalAisles: fullInternalAisles(3) })
   }
 }
 
@@ -210,14 +216,28 @@ export function normalizeSection(
 ): RoomSection {
   const defaults = createDefaultSection(index, total)
   const s = (section ?? {}) as Partial<RoomSection>
+  const frontDynamic = normalizeZone(
+    s.frontDynamic as Partial<SeatZoneConfig>,
+    defaults.frontDynamic
+  )
+  const backDynamic = normalizeZone(
+    s.backDynamic as Partial<SeatZoneConfig>,
+    defaults.backDynamic
+  )
   return {
     id: typeof s.id === 'string' && s.id ? s.id : defaults.id,
     sectionIndex: index,
     label:
       typeof s.label === 'string' && s.label.trim() ? s.label : sectionLabel(index, total),
-    frontDynamic: normalizeZone(s.frontDynamic as Partial<SeatZoneConfig>, defaults.frontDynamic),
+    frontDynamic: {
+      ...frontDynamic,
+      internalAisles: fullInternalAisles(frontDynamic.columns)
+    },
     fixed: { ...normalizeZone(s.fixed as Partial<SeatZoneConfig>, defaults.fixed), enabled: true },
-    backDynamic: normalizeZone(s.backDynamic as Partial<SeatZoneConfig>, defaults.backDynamic)
+    backDynamic: {
+      ...backDynamic,
+      internalAisles: fullInternalAisles(backDynamic.columns)
+    }
   }
 }
 
@@ -266,7 +286,7 @@ export function buildSampleRooms(): Room[] {
         id: uuidv4(),
         sectionIndex: 1,
         label: 'Sitting 1 (Left)',
-        frontDynamic: { enabled: true, rows: 2, columns: 3, internalAisles: [] },
+        frontDynamic: { enabled: true, rows: 2, columns: 3, internalAisles: [1, 2] },
         fixed: { enabled: true, rows: 5, columns: 3, internalAisles: [] },
         backDynamic: { enabled: false, rows: 1, columns: 3, internalAisles: [] }
       },
@@ -274,7 +294,7 @@ export function buildSampleRooms(): Room[] {
         id: uuidv4(),
         sectionIndex: 2,
         label: 'Sitting 2 (Right)',
-        frontDynamic: { enabled: true, rows: 2, columns: 3, internalAisles: [] },
+        frontDynamic: { enabled: true, rows: 2, columns: 3, internalAisles: [1, 2] },
         fixed: { enabled: true, rows: 5, columns: 3, internalAisles: [] },
         backDynamic: { enabled: false, rows: 1, columns: 3, internalAisles: [] }
       }

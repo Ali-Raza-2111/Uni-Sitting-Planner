@@ -24,6 +24,7 @@ import {
   resolveSlotRoster,
   roomCapacity
 } from '../../shared/utils/phase2'
+import { normalizeRoom } from '../../shared/utils/seatGenerator'
 
 function text(value: unknown): string {
   return value == null ? '' : String(value)
@@ -162,7 +163,7 @@ function sanitizeAllocation(raw: unknown): SlotAllocation | null {
     rooms.push({
       roomId,
       roomName: text(room.roomName),
-      room: roomData as RoomSeating['room'],
+      room: normalizeRoom(roomData as Partial<Room>),
       seats,
       assignedCount: Number(room.assignedCount ?? 0) || 0,
       capacity: Number(room.capacity ?? 0) || 0,

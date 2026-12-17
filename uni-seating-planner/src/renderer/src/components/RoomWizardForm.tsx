@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Room, RoomSection, SeatZoneConfig } from '@shared/types/room'
-import { resizeSections } from '@shared/utils/seatGenerator'
+import { fullInternalAisles, resizeSections } from '@shared/utils/seatGenerator'
 import { ChevronDown, LayoutGrid } from 'lucide-react'
 
 interface Props {
@@ -40,7 +40,12 @@ function ZoneEditor({
   onChange: (next: SeatZoneConfig) => void
 }): React.JSX.Element {
   const canEdit = zone.enabled
-  const set = (patch: Partial<SeatZoneConfig>): void => onChange({ ...zone, ...patch })
+  const dynamicZone = title === 'Front Dynamic' || title === 'Back Dynamic'
+  const set = (patch: Partial<SeatZoneConfig>): void => {
+    const next = { ...zone, ...patch }
+    if (dynamicZone) next.internalAisles = fullInternalAisles(next.columns)
+    onChange(next)
+  }
 
   return (
     <div className="space-y-3">
@@ -113,7 +118,9 @@ function ZoneEditor({
             value={zone.columns}
             onChange={(e) => {
               const columns = clampInt(e.target.value, 1, 20, zone.columns)
-              const internalAisles = zone.internalAisles.filter((a) => a > 0 && a < columns)
+              const internalAisles = dynamicZone
+                ? fullInternalAisles(columns)
+                : zone.internalAisles.filter((a) => a > 0 && a < columns)
               const blockedSeats = (zone.blockedSeats ?? []).filter((key) => {
                 const m = key.match(/^(\d+)[:,-](\d+)$/)
                 if (!m) return false
@@ -126,17 +133,28 @@ function ZoneEditor({
         </label>
       </div>
 
-      <label className="block">
-        <span className="mb-1 block text-xs font-medium text-slate-600">Internal sub-aisles</span>
-        <input
-          type="text"
-          disabled={!canEdit}
-          value={internalAislesToString(zone.internalAisles)}
-          onChange={(e) => set({ internalAisles: parseInternalAisles(e.target.value, zone.columns) })}
-          placeholder="e.g. 2, 4"
-          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm placeholder:text-slate-400 disabled:bg-slate-50"
-        />
-      </label>
+      {dynamicZone ? (
+        <div>
+          <span className="mb-1 block text-xs font-medium text-slate-600">Internal sub-aisles</span>
+          <div className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-600">
+            {fullInternalAisles(zone.columns).length > 0
+              ? `Aisle after column ${fullInternalAisles(zone.columns).join(', ')} (between every front/back chair)`
+              : 'Single column — no internal aisle needed'}
+          </div>
+        </div>
+      ) : (
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Internal sub-aisles</span>
+          <input
+            type="text"
+            disabled={!canEdit}
+            value={internalAislesToString(zone.internalAisles)}
+            onChange={(e) => set({ internalAisles: parseInternalAisles(e.target.value, zone.columns) })}
+            placeholder="e.g. 2, 4"
+            className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm placeholder:text-slate-400 disabled:bg-slate-50"
+          />
+        </label>
+      )}
     </div>
   )
 }

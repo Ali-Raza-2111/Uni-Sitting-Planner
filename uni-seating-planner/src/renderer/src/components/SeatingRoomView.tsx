@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from 'react'
 import type { RoomSeating, SeatAssignment } from '@shared/types/phase2'
 import type { RoomSection, ZoneType } from '@shared/types/room'
+import { fullInternalAisles } from '@shared/utils/seatGenerator'
 
 interface Props {
   room: RoomSeating
@@ -94,6 +95,8 @@ function DynamicBlock({
     zone === 'frontDynamic'
       ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
       : 'border-amber-200 bg-amber-50 text-amber-900'
+  const aisles = new Set(fullInternalAisles(config.columns))
+  const hasAisleAfter = (col: number): boolean => col < config.columns && aisles.has(col)
 
   return (
     <div className="mb-4">
@@ -119,25 +122,30 @@ function DynamicBlock({
                   byId.get(seatId(section.sectionIndex, zone, rowIndex + 1, colNumber))
                 ).some((seat) => seat?.student)
                 return (
-                <th
-                  key={`on-${i}`}
-                  className="border border-slate-200 bg-slate-50 px-1 py-0.5 text-[12px] font-semibold text-slate-600"
-                >
-                  <div className="flex flex-col items-center gap-0.5">
-                    <span>On-Chair</span>
-                    {onRegenerateColumn && (
-                      <button
-                        type="button"
-                        disabled={!canRegenerate || !colHasStudents}
-                        onClick={() => onRegenerateColumn(section.sectionIndex, zone, colNumber)}
-                        className="rounded px-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
-                        title="Regenerate this column"
-                      >
-                        ↻
-                      </button>
-                    )}
-                  </div>
-                </th>
+                <Fragment key={`on-${i}`}>
+                  <th className="border border-slate-200 bg-slate-50 px-1 py-0.5 text-[12px] font-semibold text-slate-600">
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span>On-Chair</span>
+                      {onRegenerateColumn && (
+                        <button
+                          type="button"
+                          disabled={!canRegenerate || !colHasStudents}
+                          onClick={() => onRegenerateColumn(section.sectionIndex, zone, colNumber)}
+                          className="rounded px-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
+                          title="Regenerate this column"
+                        >
+                          ↻
+                        </button>
+                      )}
+                    </div>
+                  </th>
+                  {hasAisleAfter(colNumber) && (
+                    <th
+                      className="w-3 min-w-[12px] border-0 bg-transparent p-0"
+                      title="Aisle between chairs"
+                    />
+                  )}
+                </Fragment>
               )})}
             </tr>
             {Array.from({ length: config.rows }, (_, rowIndex) => {
@@ -151,12 +159,19 @@ function DynamicBlock({
                   const highlight =
                     !!highlightRegNo && seat?.student?.regNo === highlightRegNo
                   return (
-                    <SeatCell
-                      key={`dyn-cell-${rowIndex}-${colIndex}`}
-                      seat={seat}
-                      highlight={highlight}
-                      className={seatClass}
-                    />
+                    <Fragment key={`dyn-cell-${rowIndex}-${colIndex}`}>
+                      <SeatCell
+                        seat={seat}
+                        highlight={highlight}
+                        className={seatClass}
+                      />
+                      {hasAisleAfter(colIndex + 1) && (
+                        <td
+                          className="w-3 min-w-[12px] border-0 bg-transparent p-0"
+                          title="Aisle between chairs"
+                        />
+                      )}
+                    </Fragment>
                   )
                 })}
 
