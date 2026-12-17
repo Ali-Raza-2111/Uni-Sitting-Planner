@@ -21,8 +21,7 @@ import {
   allocateRoomOnly,
   allocateSlot,
   regenerateRoomColumnAllocation,
-  resolveSlotRoster,
-  roomCapacity
+  resolveUniqueSlotRoster
 } from '../../shared/utils/phase2'
 import { normalizeRoom } from '../../shared/utils/seatGenerator'
 
@@ -34,7 +33,7 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-function sanitizeConfig(raw: unknown, assumeCurrentRules = false): SlotConfig {
+function sanitizeConfig(raw: unknown): SlotConfig {
   const value = (raw ?? {}) as Partial<SlotConfig>
   const classes: SlotClassConfig[] = Array.isArray(value.classes)
     ? value.classes
@@ -52,17 +51,7 @@ function sanitizeConfig(raw: unknown, assumeCurrentRules = false): SlotConfig {
     ? [...new Set(value.roomIds.map((id) => String(id ?? '').trim()).filter(Boolean))]
     : []
   const rawRules = (value as { placementRules?: unknown }).placementRules
-  const rulesAreCurrent =
-    assumeCurrentRules ||
-    value.placementRulesVersion === 2 ||
-    (Array.isArray(rawRules) &&
-      rawRules.some(
-        (r) =>
-          r != null &&
-          typeof r === 'object' &&
-          Object.prototype.hasOwnProperty.call(r as Record<string, unknown>, 'strict')
-      ))
-  const hasRules = Array.isArray(rawRules) && rulesAreCurrent
+  const hasRules = Array.isArray(rawRules)
   const placementRules: PlacementRule[] = hasRules
     ? (rawRules
         .map((r): PlacementRule | null => {
@@ -94,7 +83,6 @@ function sanitizeConfig(raw: unknown, assumeCurrentRules = false): SlotConfig {
                   : null
           if (!targetKind || !targetValue || !roomId || !scopeType || !position) return null
           if (scopeType === 'section' && !sectionIndex) return null
-          const strict = rec.strict === true
           return {
             targetKind,
             targetValue,
@@ -103,7 +91,7 @@ function sanitizeConfig(raw: unknown, assumeCurrentRules = false): SlotConfig {
             ...(sectionIndex ? { sectionIndex } : {}),
             ...(zone ? { zone } : {}),
             position,
-            ...(strict ? { strict: true } : {})
+            strict: true
           }
         })
         .filter((r) => r !== null) as PlacementRule[])
@@ -274,7 +262,7 @@ export function saveSlot(input: SlotInput): { slots: ExamSlot[]; slotId: string 
   const timeSlot = String(input.timeSlot ?? '').trim()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(examDate)) throw new Error('Exam date is required.')
   if (!timeSlot) throw new Error('Time slot is required.')
-  const config = sanitizeConfig(input.config, true)
+  const config = sanitizeConfig(input.config)
   const stamp = nowIso()
   const slotId = input.id ?? uuidv4()
 
@@ -406,35 +394,14 @@ export function generateSlot(slotId: string): SlotAllocation {
 
   const students = listStudents()
   const addDrop = listAddDrop()
-  const roster = resolveSlotRoster(
+  const { roster: uniqueRoster, duplicateCount } = resolveUniqueSlotRoster(
     config,
     students,
     addDrop,
     academic.sections,
     academic.programs
   )
-  if (roster.length === 0) throw new Error('No students found for this slot.')
-
-  // A student can only occupy one seat in a slot. Keep the first class's entry
-  // and report how many overlapping entries were skipped.
-  const seenRegs = new Set<string>()
-  const uniqueRoster: RosterStudent[] = []
-  let duplicateCount = 0
-  for (const student of roster) {
-    const key = student.regNo.trim().toLowerCase()
-    if (!key || seenRegs.has(key)) {
-      duplicateCount++
-      continue
-    }
-    seenRegs.add(key)
-    uniqueRoster.push(student)
-  }
   if (uniqueRoster.length === 0) throw new Error('No students found for this slot.')
-
-  const capacity = roomCapacity(selectedRooms)
-  if (capacity < uniqueRoster.length) {
-    throw new Error(`Capacity shortfall: ${uniqueRoster.length - capacity} more seats needed.`)
-  }
 
   const rosterRevision = getRosterRevision()
   const previousAllocation = getAllocation(slotId)

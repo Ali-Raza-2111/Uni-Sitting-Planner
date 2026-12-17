@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Search, Users } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Search, Users, X } from 'lucide-react'
 import type {
   AcademicData,
   AddDropRecord,
@@ -10,12 +10,20 @@ import type {
 import type { Room } from '@shared/types/room'
 import { calculateRoomStats } from '@shared/utils/seatGenerator'
 import { normalizeClassLabel } from '@shared/utils/classMatch'
-import { buildDefaultPlacementRules, resolveClassRoster, roomCapacity } from '@shared/utils/phase2'
+import {
+  buildDefaultPlacementRules,
+  checkSlotCapacity,
+  resolveClassRoster,
+  resolveUniqueSlotRoster,
+  roomCapacity
+} from '@shared/utils/phase2'
 import {
   groupPlacementRules,
   placementRuleKey,
   placementRuleRoomLabel
 } from '@shared/utils/placementRules'
+import { normalizeRoom } from '@shared/utils/seatGenerator'
+import type { StrictCapacityReport } from '@shared/utils/placementEligibility'
 
 export interface SlotDraft {
   id?: string
@@ -38,6 +46,7 @@ interface Props {
   onSave: () => void
   onGenerate: () => void
   onCancel: () => void
+  onOpenRooms: () => void
 }
 
 const inputClass =
@@ -53,7 +62,8 @@ export default function SlotEditor({
   onChange,
   onSave,
   onGenerate,
-  onCancel
+  onCancel,
+  onOpenRooms
 }: Props): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [ruleTargetKind, setRuleTargetKind] = useState<'batch' | 'program' | 'class'>('batch')
@@ -64,8 +74,9 @@ export default function SlotEditor({
   const [ruleSectionIndex, setRuleSectionIndex] = useState<number>(1)
   const [rulePosition, setRulePosition] = useState<'side' | 'center' | 'whole'>('side')
   const [ruleZone, setRuleZone] = useState<'' | NonNullable<PlacementRule['zone']>>('')
-  const [ruleStrict, setRuleStrict] = useState(true)
   const [showDefaultRules, setShowDefaultRules] = useState(false)
+  const [blockingReport, setBlockingReport] = useState<StrictCapacityReport | null>(null)
+  const rulesRef = useRef<HTMLDivElement | null>(null)
 
   const sectionRows = useMemo(() => {
     const programMap = new Map(academic.programs.map((program) => [program.id, program]))
@@ -206,7 +217,7 @@ export default function SlotEditor({
       ...(sectionIndex ? { sectionIndex } : {}),
       ...(ruleZone ? { zone: ruleZone } : {}),
       position: rulePosition,
-      strict: ruleStrict
+      strict: true
     }
     const existingKeys = new Set(effectiveRules.map((rule) => placementRuleKey(rule, true)))
     const additions: PlacementRule[] = []
@@ -261,7 +272,31 @@ export default function SlotEditor({
 
   const capacity = useMemo(() => roomCapacity(selectedRooms), [selectedRooms])
   const shortfall = Math.max(0, rosterCount - capacity)
-  const capacityOk = draft.classes.length > 0 && selectedRooms.length > 0 && shortfall === 0
+
+  const strictValidation = useMemo(() => {
+    if (draft.classes.length === 0 || selectedRooms.length === 0) {
+      return { report: null as StrictCapacityReport | null, rosterCount: 0 }
+    }
+    const { roster } = resolveUniqueSlotRoster(
+      { classes: draft.classes, roomIds: draft.roomIds, placementRules: draft.placementRules },
+      students,
+      addDrop,
+      academic.sections,
+      academic.programs
+    )
+    const report = checkSlotCapacity(
+      selectedRooms.map((room) => normalizeRoom(room)),
+      roster,
+      draft.placementRules
+    ).report
+    return { report, rosterCount: roster.length }
+  }, [draft, selectedRooms, students, addDrop, academic.sections, academic.programs])
+
+  const strictReport = strictValidation.report
+  const capacityOk = draft.classes.length > 0 && selectedRooms.length > 0 && shortfall === 0 && (strictReport?.valid ?? false)
+
+  const activeBlockingReport =
+    blockingReport && strictReport && !strictReport.valid ? blockingReport : null
 
   function toggleSection(sectionId: string): void {
     const existing = draft.classes.find((cls) => cls.sectionId === sectionId)
@@ -388,8 +423,19 @@ export default function SlotEditor({
               Save Slot
             </button>
             <button
-              onClick={onGenerate}
-              disabled={busy || !capacityOk}
+              onClick={() => {
+                if (draft.classes.length === 0 || draft.roomIds.length === 0) {
+                  onGenerate()
+                  return
+                }
+                const report = strictValidation.report
+                if (report && !report.valid) {
+                  setBlockingReport(report)
+                  return
+                }
+                onGenerate()
+              }}
+              disabled={busy || draft.classes.length === 0 || draft.roomIds.length === 0}
               className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Generate Seating
@@ -513,11 +559,11 @@ export default function SlotEditor({
         </div>
 
         <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white">
+          <div ref={rulesRef} className="rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">Seat Placement Rules (Optional)</h3>
-                <p className="mt-0.5 text-xs text-slate-500">Place a batch/program/class in a room sitting: side, center, or whole sitting/room.</p>
+                <h3 className="text-sm font-semibold text-slate-900">Seat Placement Rules</h3>
+                <p className="mt-0.5 text-xs text-slate-500">Strict rules: place a batch/program/class in a room sitting: side, center, or whole sitting/room. Generation is blocked when strict seats are short.</p>
               </div>
             </div>
             <div className="space-y-3 p-3">
@@ -577,15 +623,7 @@ export default function SlotEditor({
                 </select>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={ruleStrict}
-                    onChange={(e) => setRuleStrict(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-300"
-                  />
-                  Strict (do not let other students sit here)
-                </label>
+                <p className="text-xs text-slate-500">Rules are strict. Add an explicit rule when you want to allow a batch/class in a different seat area.</p>
                 <button
                   type="button"
                   onClick={addPlacementRule}
@@ -715,7 +753,7 @@ export default function SlotEditor({
                 <AlertTriangle size={18} className="text-amber-600" />
               )}
               <p className="text-sm font-semibold text-slate-800">
-                Students: {rosterCount} / Seats: {capacity}
+                Students: {strictReport?.totalStudents ?? rosterCount} / Seats: {capacity}
               </p>
             </div>
             <p className="mt-1 text-xs text-slate-600">
@@ -723,10 +761,21 @@ export default function SlotEditor({
                 ? 'Select classes first.'
                 : selectedRooms.length === 0
                   ? 'Select rooms first.'
-                  : capacityOk
-                    ? 'Capacity fulfilled.'
-                    : `Capacity shortfall: ${shortfall} more seats needed.`}
+                  : strictReport && !strictReport.valid
+                    ? `Generation blocked: ${strictReport.unseated} student(s) cannot be seated under strict rules.`
+                    : shortfall > 0
+                      ? `Capacity shortfall: ${shortfall} more seats needed.`
+                      : 'Capacity fulfilled.'}
             </p>
+            {strictReport && !strictReport.valid && (
+              <div className="mt-2 space-y-1">
+                {strictReport.issues.slice(0, 4).map((issue) => (
+                  <p key={issue.key} className="text-[11px] text-amber-900">
+                    <span className="font-semibold">{issue.label}:</span> {issue.students} students, {issue.seats} eligible seats, {issue.shortage} cannot be seated.
+                  </p>
+                ))}
+              </div>
+            )}
             {draft.classes.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {draft.classes.map((cls) => (
@@ -755,6 +804,67 @@ export default function SlotEditor({
           )}
         </div>
       </div>
+
+      {activeBlockingReport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-amber-200 bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Not enough strict seats for this slot</p>
+                <p className="mt-1 text-xs text-slate-600">
+                  Generation is blocked because strict seating rules cannot be satisfied. Add a room or edit placement rules to continue.
+                </p>
+              </div>
+              <button
+                onClick={() => setBlockingReport(null)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 px-5 py-4">
+              {activeBlockingReport.issues.map((issue) => (
+                <div key={issue.key} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                  <p className="text-sm font-medium text-amber-900">{issue.label}</p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Students: {issue.students} · Eligible seats: {issue.seats} · Cannot seat: {issue.shortage}
+                  </p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Selected rooms: {issue.roomNames.join(', ') || activeBlockingReport.selectedRoomNames.join(', ')}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
+              <button
+                onClick={() => {
+                  setBlockingReport(null)
+                  onOpenRooms()
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Add Room
+              </button>
+              <button
+                onClick={() => {
+                  setBlockingReport(null)
+                  rulesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Edit Placement Rules
+              </button>
+              <button
+                onClick={() => setBlockingReport(null)}
+                className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-900"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

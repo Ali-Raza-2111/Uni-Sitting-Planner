@@ -243,6 +243,7 @@ function App(): React.JSX.Element {
                     addDrop={addDrop}
                     rooms={rooms}
                     rosterRevision={rosterRevision}
+                    onOpenRooms={() => setTab('rooms')}
                   />
                 </TabErrorBoundary>
               </div>

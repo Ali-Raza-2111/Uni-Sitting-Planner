@@ -20,12 +20,24 @@ import type {
   DbStudent,
   ExamSession,
   ExamSlot,
+  PlacementRule,
   SearchResults,
-  SlotAllocation
+  SlotAllocation,
+  SlotClassConfig
 } from '@shared/types/phase2'
 import type { Room } from '@shared/types/room'
-import { addDropRecordMatchesClass, buildDefaultPlacementRules, formatLongDate, formatShortDate, resolveClassRoster } from '@shared/utils/phase2'
+import {
+  addDropRecordMatchesClass,
+  buildDefaultPlacementRules,
+  checkSlotCapacity,
+  formatLongDate,
+  formatShortDate,
+  resolveClassRoster,
+  resolveUniqueSlotRoster
+} from '@shared/utils/phase2'
 import { groupPlacementRules, placementRuleRoomLabel } from '@shared/utils/placementRules'
+import { normalizeRoom } from '@shared/utils/seatGenerator'
+import type { StrictCapacityReport } from '@shared/utils/placementEligibility'
 import { errorMessage } from '../lib/errors'
 import { buildOfficialPdfHtml } from '../pdf/officialPdf'
 import SlotEditor, { type SlotDraft } from './SlotEditor'
@@ -37,6 +49,7 @@ interface Props {
   addDrop: AddDropRecord[]
   rooms: Room[]
   rosterRevision: number
+  onOpenRooms: () => void
 }
 
 type ConfirmRequest =
@@ -52,6 +65,12 @@ type ConfirmRequest =
       zone: 'frontDynamic' | 'fixed' | 'backDynamic'
       col: number
     }
+
+type BlockingIssue = {
+  source: 'existing' | 'draft'
+  report: StrictCapacityReport
+  slotId?: string
+}
 
 const inputClass =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-900'
@@ -74,7 +93,8 @@ function ScheduleTab({
   students,
   addDrop,
   rooms,
-  rosterRevision
+  rosterRevision,
+  onOpenRooms
 }: Props): React.JSX.Element {
   const [sessions, setSessions] = useState<ExamSession[]>([])
   const [selectedSessionId, setSelectedSessionId] = useState('')
@@ -87,6 +107,7 @@ function ScheduleTab({
     { mode: 'create' } | { mode: 'rename'; session: ExamSession } | null
   >(null)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
+  const [blockingIssue, setBlockingIssue] = useState<BlockingIssue | null>(null)
   const [sessionTitle, setSessionTitle] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -360,8 +381,33 @@ function ScheduleTab({
     }
   }
 
+  function validateConfigForGeneration(config: { classes: SlotClassConfig[]; roomIds: string[]; placementRules?: PlacementRule[] }): StrictCapacityReport | null {
+    const roomMap = new Map(rooms.map((room) => [room.id, normalizeRoom(room)]))
+    const selectedRooms = config.roomIds
+      .map((id) => roomMap.get(id))
+      .filter((room): room is Room => Boolean(room))
+    if (selectedRooms.length === 0) return null
+    const { roster } = resolveUniqueSlotRoster(
+      { classes: config.classes, roomIds: config.roomIds, placementRules: config.placementRules },
+      students,
+      addDrop,
+      academic.sections,
+      academic.programs
+    )
+    const report = checkSlotCapacity(selectedRooms, roster, config.placementRules).report
+    return report.valid ? null : report
+  }
+
   async function generateExisting(): Promise<void> {
     if (!selectedSlotId) return
+    const slot = slots.find((item) => item.id === selectedSlotId)
+    if (slot) {
+      const report = validateConfigForGeneration(slot.config)
+      if (report) {
+        setBlockingIssue({ source: 'existing', report, slotId: selectedSlotId })
+        return
+      }
+    }
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -385,6 +431,14 @@ function ScheduleTab({
 
   function requestRegenerate(): void {
     if (!selectedSlotId || busy) return
+    const slot = slots.find((item) => item.id === selectedSlotId)
+    if (slot) {
+      const report = validateConfigForGeneration(slot.config)
+      if (report) {
+        setBlockingIssue({ source: 'existing', report, slotId: selectedSlotId })
+        return
+      }
+    }
     setConfirmRequest({ kind: 'regenerate-slot' })
   }
 
@@ -765,6 +819,7 @@ function ScheduleTab({
               onSave={() => void saveDraft(false)}
               onGenerate={() => void saveDraft(true)}
               onCancel={() => setDraft(null)}
+              onOpenRooms={onOpenRooms}
             />
           ) : !selectedSlot ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center">
@@ -1201,6 +1256,69 @@ function ScheduleTab({
                 className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950 disabled:opacity-60"
               >
                 {busy ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {blockingIssue && !blockingIssue.report.valid && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-amber-200 bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Not enough strict seats for this slot</p>
+                <p className="mt-1 text-xs text-slate-600">
+                  Generation is blocked because strict seating rules cannot be satisfied. Add a room or edit placement rules to continue.
+                </p>
+              </div>
+              <button
+                onClick={() => setBlockingIssue(null)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 px-5 py-4">
+              {blockingIssue.report.issues.map((issue) => (
+                <div key={issue.key} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                  <p className="text-sm font-medium text-amber-900">{issue.label}</p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Students: {issue.students} · Eligible seats: {issue.seats} · Cannot seat: {issue.shortage}
+                  </p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Selected rooms: {issue.roomNames.join(', ') || blockingIssue.report.selectedRoomNames.join(', ')}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
+              <button
+                onClick={() => {
+                  setBlockingIssue(null)
+                  onOpenRooms()
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Add Room
+              </button>
+              <button
+                onClick={() => {
+                  const slotId = blockingIssue.slotId
+                  setBlockingIssue(null)
+                  const slot = slots.find((item) => item.id === slotId)
+                  if (slot) editSlot(slot)
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Edit Placement Rules
+              </button>
+              <button
+                onClick={() => setBlockingIssue(null)}
+                className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-900"
+              >
+                Cancel
               </button>
             </div>
           </div>
