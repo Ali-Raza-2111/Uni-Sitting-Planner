@@ -375,9 +375,22 @@ interface AllocState {
   columnClass: Map<string, string>
   lastGroupBySectionCol: Map<string, number>
   dynamicClass: Map<string, string>
+  usedClassLabels: Set<string>
 }
 
 type FillPhase = 'preferred' | 'fill'
+
+type AllowedQueueGate =
+  | ((queue: Queue, usedClassLabels: ReadonlySet<string>) => boolean)
+  | null
+
+type ExpandedAllowedQueueGate =
+  | ((
+      queue: Queue,
+      avoidGroups: ReadonlySet<number>,
+      usedClassLabels: ReadonlySet<string>
+    ) => boolean)
+  | null
 
 function fillBench(
   roomId: string,
@@ -387,8 +400,8 @@ function fillBench(
   mode: 'fixed' | 'dynamic',
   colCount: number,
   roomRules: PlacementRule[],
-  allowedQueue: ((q: Queue) => boolean) | null | undefined,
-  expandedAllowedQueue: ((q: Queue, avoidGroups: ReadonlySet<number>) => boolean) | null | undefined,
+  allowedQueue: AllowedQueueGate | undefined,
+  expandedAllowedQueue: ExpandedAllowedQueueGate | undefined,
   phase: FillPhase,
   useColumnPreference: boolean
 ): void {
@@ -427,6 +440,7 @@ function fillBench(
 
   const record = (seat: SeatSlot, queue: Queue, student: RosterStudent): void => {
     state.assignment.set(seat.seatId, student)
+    state.usedClassLabels.add(student.classLabel)
     if (mode === 'fixed') {
       state.columnClass.set(`${seat.sectionIndex}:${seat.col}`, queue.key)
       state.lastGroupBySectionCol.set(`${seat.sectionIndex}:${seat.col}`, queue.paperGroup)
@@ -452,12 +466,13 @@ function fillBench(
         : (queue: Queue): boolean =>
             (prefer ? prefer(queue) : true) || !isRuleTargetQueue(queue)
     const baseAllowed = (queue: Queue): boolean =>
-      (!allowedQueue || allowedQueue(queue)) &&
+      (!allowedQueue || allowedQueue(queue, state.usedClassLabels)) &&
       (!strictAllowed || strictAllowed(queue)) &&
       (!phaseAllowed || phaseAllowed(queue))
     const expandedAllowed = (queue: Queue): boolean =>
       (!strictAllowed || strictAllowed(queue)) &&
-      (!expandedAllowedQueue || expandedAllowedQueue(queue, adjacentGroups)) &&
+      (!expandedAllowedQueue ||
+        expandedAllowedQueue(queue, adjacentGroups, state.usedClassLabels)) &&
       (!phaseAllowed || phaseAllowed(queue))
 
     let queue = pickQueue(queues, preferredForSeat(seat), avoidGroups, prefer, baseAllowed)
@@ -629,7 +644,8 @@ function createRoomSeatWork(
     assignment: new Map(),
     columnClass: new Map(),
     lastGroupBySectionCol: new Map(),
-    dynamicClass: new Map()
+    dynamicClass: new Map(),
+    usedClassLabels: new Set()
   }
   const roomRules = placementRules.filter((rule) => rule.roomId === room.id)
 
@@ -674,11 +690,8 @@ function createRoomSeatWork(
 function runRoomSeatWork(
   work: RoomSeatWork,
   queues: Queue[],
-  allowedQueue: ((q: Queue) => boolean) | null | undefined,
-  expandedAllowedQueue:
-    | ((q: Queue, avoidGroups: ReadonlySet<number>) => boolean)
-    | null
-    | undefined,
+  allowedQueue: AllowedQueueGate | undefined,
+  expandedAllowedQueue: ExpandedAllowedQueueGate | undefined,
   phases: FillPhase[],
   zones?: ZoneType[]
 ): void {
@@ -710,7 +723,8 @@ function cloneRoomSeatWork(work: RoomSeatWork): RoomSeatWork {
       assignment: new Map(work.state.assignment),
       columnClass: new Map(work.state.columnClass),
       lastGroupBySectionCol: new Map(work.state.lastGroupBySectionCol),
-      dynamicClass: new Map(work.state.dynamicClass)
+      dynamicClass: new Map(work.state.dynamicClass),
+      usedClassLabels: new Set(work.state.usedClassLabels)
     }
   }
 }
@@ -754,8 +768,8 @@ function seatRoomWithQueues(
   room: Room,
   queues: Queue[],
   placementRules: PlacementRule[] = [],
-  allowedQueue?: ((q: Queue) => boolean) | null,
-  expandedAllowedQueue?: ((q: Queue, avoidGroups: ReadonlySet<number>) => boolean) | null,
+  allowedQueue?: AllowedQueueGate,
+  expandedAllowedQueue?: ExpandedAllowedQueueGate,
   useColumnPreference = true
 ): RoomSeating {
   const work = createRoomSeatWork(room, placementRules, useColumnPreference)
@@ -1120,22 +1134,19 @@ function placementTargetKey(rule: PlacementRule): string {
 }
 
 
-interface RoomPlacementPolicy {
-  allowedQueue: ((q: Queue) => boolean) | null
-  expandedAllowedQueue:
-    | ((q: Queue, avoidGroups: ReadonlySet<number>) => boolean)
-    | null
+interface RoomPolicyContext {
+  targetRules: Map<string, PlacementRule>
+  priorityOrder: Queue[]
+  targetQueues: Map<string, Queue[]>
+  queueTargetKeys: Map<string, string[]>
+  matchesRoomTarget: (queue: Queue) => boolean
 }
 
-function buildRoomPlacementPolicy(
+function createRoomPolicyContext(
   room: Room,
   placementRules: PlacementRule[],
   active: Queue[]
-): RoomPlacementPolicy {
-  // Pick up to 2 main classes per room, one per distinct rule target
-  // (default: batch 24 for sides + batch 26 for center). Other matching
-  // classes wait in a fixed priority order and fill the area one class at a
-  // time once the main class runs out; remainders continue next room.
+): RoomPolicyContext {
   const roomRules = placementRules.filter((rule) => rule.roomId === room.id)
   const targetRules = new Map<string, PlacementRule>()
   for (const rule of roomRules) {
@@ -1163,19 +1174,19 @@ function buildRoomPlacementPolicy(
     }
     if (keys.length > 0) queueTargetKeys.set(queue.key, keys)
   }
+  const matchesRoomTarget = (queue: Queue): boolean => queueTargetKeys.has(queue.key)
+  return { targetRules, priorityOrder, targetQueues, queueTargetKeys, matchesRoomTarget }
+}
 
-  const primary: Queue[] = []
-  for (const targetKey of targetRules.keys()) {
-    if (primary.length >= 2) break
-    const list = targetQueues.get(targetKey) ?? []
-    const match = list.find((queue) => !primary.includes(queue) && remaining(queue) > 0)
-    if (match) primary.push(match)
-  }
-
+function addFallbackPrimaries(primary: Queue[], context: RoomPolicyContext): void {
+  const { priorityOrder, targetRules, matchesRoomTarget } = context
   const primaryClasses = (): Set<string> => new Set(primary.map((q) => q.classLabel))
   const primaryGroups = (): Set<number> => new Set(primary.map((q) => q.paperGroup))
-  const matchesRoomTarget = (queue: Queue): boolean => queueTargetKeys.has(queue.key)
-  const addFallback = (requireStarted: boolean, requireClass: boolean, requireGroup: boolean): void => {
+  const addFallback = (
+    requireStarted: boolean,
+    requireClass: boolean,
+    requireGroup: boolean
+  ): void => {
     if (primary.length >= 2) return
     const candidates = priorityOrder.filter((queue) => {
       if (primary.includes(queue)) return false
@@ -1200,61 +1211,178 @@ function buildRoomPlacementPolicy(
   addFallback(false, true, false)
   addFallback(true, false, false)
   addFallback(false, false, false)
+}
 
-  const primaryKeys = new Set(primary.map((q) => q.key))
-  const activeForTarget = (targetKey: string): Queue | null => {
+function planRoomPrimaryQueues(
+  rooms: Room[],
+  placementRules: PlacementRule[],
+  queues: Queue[]
+): Map<string, Queue[]> {
+  const active = activeQueues(queues)
+  const usedKeysByTarget = new Map<string, Set<string>>()
+  const result = new Map<string, Queue[]>()
+  for (const room of rooms) {
+    const context = createRoomPolicyContext(room, placementRules, active)
+    const primary: Queue[] = []
+    // Prefer a different main class for each room per rule target so classes
+    // stay together instead of one class spreading across every room's fronts.
+    for (const targetKey of context.targetRules.keys()) {
+      if (primary.length >= 2) break
+      const list = context.targetQueues.get(targetKey) ?? []
+      const candidates = list.filter((queue) => !primary.includes(queue) && remaining(queue) > 0)
+      let used = usedKeysByTarget.get(targetKey)
+      if (!used) {
+        used = new Set()
+        usedKeysByTarget.set(targetKey, used)
+      }
+      const match = candidates.find((queue) => !used.has(queue.key)) ?? candidates[0]
+      if (match) {
+        primary.push(match)
+        used.add(match.key)
+      }
+    }
+    addFallbackPrimaries(primary, context)
+    result.set(room.id, primary)
+  }
+  return result
+}
+
+interface RoomPlacementPolicy {
+  allowedQueue: (queue: Queue, usedClassLabels: ReadonlySet<string>) => boolean
+  expandedAllowedQueue: (
+    queue: Queue,
+    avoidGroups: ReadonlySet<number>,
+    usedClassLabels: ReadonlySet<string>
+  ) => boolean
+}
+
+const MAX_CLASSES_PER_ROOM = 3
+
+function buildRoomPlacementPolicy(
+  context: RoomPolicyContext,
+  primary: Queue[],
+  protectedCounts: Map<string, number>
+): RoomPlacementPolicy {
+  // Up to two main classes per room (one per distinct rule target), plus one
+  // remainder/fill class. Classes assigned as another room's main class are
+  // protected until that room has taken its seats, so one section is not
+  // pulled apart across rooms by overflow filling.
+  const { targetRules, priorityOrder, targetQueues, queueTargetKeys, matchesRoomTarget } =
+    context
+  const primaryKeys = new Set(primary.map((queue) => queue.key))
+  const coreClassLabels = new Set(primary.map((queue) => queue.classLabel))
+  const isProtected = (queue: Queue): boolean => (protectedCounts.get(queue.key) ?? 0) > 0
+
+  const classLabelAllowed = (
+    queue: Queue,
+    usedClassLabels: ReadonlySet<string>
+  ): boolean => {
+    // With no placement rules the planner is only balancing seats, so keep
+    // the legacy behavior and allow any class to fill the room.
+    if (targetRules.size === 0) return true
+    if (coreClassLabels.has(queue.classLabel) || usedClassLabels.has(queue.classLabel)) {
+      return true
+    }
+    const distinct = new Set<string>(coreClassLabels)
+    for (const label of usedClassLabels) distinct.add(label)
+    return distinct.size < MAX_CLASSES_PER_ROOM
+  }
+
+  const activeForTarget = (
+    targetKey: string,
+    usedClassLabels: ReadonlySet<string>
+  ): Queue | null => {
     const list = targetQueues.get(targetKey) ?? []
-    return list.find((queue) => remaining(queue) > 0) ?? null
+    const primaryInTarget = list.find(
+      (queue) => primaryKeys.has(queue.key) && remaining(queue) > 0
+    )
+    if (primaryInTarget) return primaryInTarget
+    return (
+      list.find(
+        (queue) =>
+          remaining(queue) > 0 &&
+          !isProtected(queue) &&
+          classLabelAllowed(queue, usedClassLabels)
+      ) ?? null
+    )
   }
   const otherPool = priorityOrder.filter((queue) =>
     targetRules.size === 0 ? true : !matchesRoomTarget(queue)
   )
-  const activeOtherOverflow = (): Queue | null =>
-    otherPool.find((queue) => remaining(queue) > 0 && !primaryKeys.has(queue.key)) ?? null
+  const activeOtherOverflow = (usedClassLabels: ReadonlySet<string>): Queue | null =>
+    otherPool.find(
+      (queue) =>
+        remaining(queue) > 0 &&
+        !primaryKeys.has(queue.key) &&
+        !isProtected(queue) &&
+        classLabelAllowed(queue, usedClassLabels)
+    ) ?? null
 
-  const allowedQueue = (queue: Queue): boolean => {
+  const allowedQueue = (queue: Queue, usedClassLabels: ReadonlySet<string>): boolean => {
     if (primaryKeys.has(queue.key)) return true
+    if (isProtected(queue) || !classLabelAllowed(queue, usedClassLabels)) return false
     const keys = queueTargetKeys.get(queue.key)
     if (keys && keys.length > 0) {
-      return keys.some((key) => activeForTarget(key)?.key === queue.key)
+      return keys.some((key) => activeForTarget(key, usedClassLabels)?.key === queue.key)
     }
     if (primary.every((main) => remaining(main) === 0)) {
-      return activeOtherOverflow()?.key === queue.key
+      return activeOtherOverflow(usedClassLabels)?.key === queue.key
     }
     return false
   }
 
   // When the main/active class cannot take a seat (exhausted target,
   // strict-rule conflict, or same paper-group adjacency), allow the next
-  // class in the fixed priority order that satisfies the seat rules and
-  // avoids the adjacent paper group.
+  // matching/fill class in priority order, still capped at one fill class.
   const expandedAllowedQueue = (
     queue: Queue,
-    avoidGroups: ReadonlySet<number>
+    avoidGroups: ReadonlySet<number>,
+    usedClassLabels: ReadonlySet<string>
   ): boolean => {
     if (primaryKeys.has(queue.key)) return true
+    if (isProtected(queue) || !classLabelAllowed(queue, usedClassLabels)) return false
     const keys = queueTargetKeys.get(queue.key)
     if (keys && keys.length > 0) {
       return keys.some((key) => {
         const list = targetQueues.get(key) ?? []
-        if (avoidGroups.size === 0) {
-          return activeForTarget(key)?.key === queue.key
-        }
-        const alt = list.find(
-          (item) => remaining(item) > 0 && !avoidGroups.has(item.paperGroup)
+        const available = list.filter(
+          (item) =>
+            remaining(item) > 0 &&
+            (primaryKeys.has(item.key) || !isProtected(item)) &&
+            classLabelAllowed(item, usedClassLabels)
         )
+        if (avoidGroups.size === 0) {
+          return activeForTarget(key, usedClassLabels)?.key === queue.key
+        }
+        const alt = available.find((item) => !avoidGroups.has(item.paperGroup))
         return alt?.key === queue.key
       })
     }
-    const pool = otherPool.filter((queueItem) => remaining(queueItem) > 0)
+    const pool = otherPool.filter(
+      (queueItem) =>
+        remaining(queueItem) > 0 &&
+        !isProtected(queueItem) &&
+        (primaryKeys.has(queueItem.key) || classLabelAllowed(queueItem, usedClassLabels))
+    )
     if (avoidGroups.size > 0) {
       const alt = pool.find((item) => !avoidGroups.has(item.paperGroup))
       return alt?.key === queue.key
     }
-    return activeOtherOverflow()?.key === queue.key
+    return activeOtherOverflow(usedClassLabels)?.key === queue.key
   }
 
   return { allowedQueue, expandedAllowedQueue }
+}
+
+function releaseProtectedPrimaries(
+  protectedCounts: Map<string, number>,
+  primaries: Queue[]
+): void {
+  for (const queue of primaries) {
+    const next = (protectedCounts.get(queue.key) ?? 0) - 1
+    if (next > 0) protectedCounts.set(queue.key, next)
+    else protectedCounts.delete(queue.key)
+  }
 }
 
 export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
@@ -1274,49 +1402,67 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
       ? input.config.placementRules
       : buildDefaultPlacementRules(rooms, batchCodes)
 
+  const initialActive = activeQueues(queues)
+  const plannedPrimaries = planRoomPrimaryQueues(rooms, placementRules, queues)
+  const protectedCounts = new Map<string, number>()
+  for (const primary of plannedPrimaries.values()) {
+    for (const queue of primary) {
+      protectedCounts.set(queue.key, (protectedCounts.get(queue.key) ?? 0) + 1)
+    }
+  }
+
   interface RoomContext {
     room: Room
     work: RoomSeatWork | null
-    policy: RoomPlacementPolicy | null
+    primary: Queue[]
+    policy: RoomPlacementPolicy
+    enforceClassLimit: boolean
   }
-  const contexts: RoomContext[] = []
+  const contexts: RoomContext[] = rooms.map((room) => {
+    const primary = plannedPrimaries.get(room.id) ?? []
+    const policyContext = createRoomPolicyContext(room, placementRules, initialActive)
+    return {
+      room,
+      work: null,
+      primary,
+      policy: buildRoomPlacementPolicy(policyContext, primary, protectedCounts),
+      enforceClassLimit: policyContext.targetRules.size > 0
+    }
+  })
 
   // Fill front chairs in every room first, then fixed chairs. Front/back
   // chairs are separated by aisles, so same-paper-group students may sit in
   // adjacent front/back chairs without violating the adjacency rule.
-  for (const room of rooms) {
-    const active = activeQueues(queues)
-    if (active.length === 0) {
-      contexts.push({ room, work: null, policy: null })
-      continue
-    }
-    const policy = buildRoomPlacementPolicy(room, placementRules, active)
-    const work = createRoomSeatWork(room, placementRules)
+  for (const context of contexts) {
+    if (activeQueues(queues).length === 0) continue
+    const work = createRoomSeatWork(context.room, placementRules)
     runRoomSeatWork(
       work,
-      queues,
-      policy.allowedQueue,
-      policy.expandedAllowedQueue,
-      ['preferred', 'fill'],
-      ['frontDynamic']
-    )
-    contexts.push({ room, work, policy })
-  }
-
-  for (const context of contexts) {
-    if (!context.work || !context.policy) continue
-    runRoomSeatWork(
-      context.work,
       queues,
       context.policy.allowedQueue,
       context.policy.expandedAllowedQueue,
       ['preferred', 'fill'],
-      ['fixed', 'backDynamic']
+      ['frontDynamic']
     )
+    context.work = work
+  }
+
+  for (const context of contexts) {
+    if (context.work) {
+      runRoomSeatWork(
+        context.work,
+        queues,
+        context.policy.allowedQueue,
+        context.policy.expandedAllowedQueue,
+        ['preferred', 'fill'],
+        ['fixed', 'backDynamic']
+      )
+    }
+    releaseProtectedPrimaries(protectedCounts, context.primary)
   }
 
   // If a room still has usable seats, let remaining students fill those gaps
-  // while keeping strict rules and adjacency (column preference relaxed).
+  // while keeping strict rules, adjacency, and the per-room class limit.
   for (const context of contexts) {
     if (!context.work) continue
     const current = finishRoomSeatWork(context.work)
@@ -1325,7 +1471,28 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
     }
     const candidate = cloneRoomSeatWork(context.work)
     candidate.useColumnPreference = false
-    runRoomSeatWork(candidate, queues, undefined, undefined, ['preferred', 'fill'])
+    const classLimitAllowed = (
+      queue: Queue,
+      usedClassLabels: ReadonlySet<string>
+    ): boolean =>
+      !context.enforceClassLimit ||
+      usedClassLabels.has(queue.classLabel) ||
+      usedClassLabels.size < MAX_CLASSES_PER_ROOM
+    const classLimitExpandedAllowed = (
+      queue: Queue,
+      _avoidGroups: ReadonlySet<number>,
+      usedClassLabels: ReadonlySet<string>
+    ): boolean =>
+      !context.enforceClassLimit ||
+      usedClassLabels.has(queue.classLabel) ||
+      usedClassLabels.size < MAX_CLASSES_PER_ROOM
+    runRoomSeatWork(
+      candidate,
+      queues,
+      classLimitAllowed,
+      classLimitExpandedAllowed,
+      ['preferred', 'fill']
+    )
     const next = finishRoomSeatWork(candidate)
     if (next.assignedCount > current.assignedCount) {
       context.work = candidate
