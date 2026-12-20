@@ -12,6 +12,8 @@ import type {
   RoomSeating,
   SeatAssignment,
   SeatColumnKey,
+  SessionPlanVersion,
+  SessionPlanVersionSummary,
   SlotAllocation,
   SlotClassConfig,
   SlotConfig,
@@ -32,6 +34,13 @@ function text(value: unknown): string {
 function nowIso(): string {
   return new Date().toISOString()
 }
+
+/**
+ * Every generate/regenerate stores a full snapshot of the session's current
+ * allocations. Only the newest snapshots are kept so each session never has
+ * more than three saved seating plans.
+ */
+export const MAX_SESSION_PLAN_VERSIONS = 3
 
 function sanitizeConfig(raw: unknown): SlotConfig {
   const value = (raw ?? {}) as Partial<SlotConfig>
@@ -144,6 +153,7 @@ function sanitizeAllocation(raw: unknown): SlotAllocation | null {
         row: Number(seat.row ?? 0) || 0,
         col: Number(seat.col ?? 0) || 0,
         blocked: seat.blocked === true,
+        ...(seat.active === false ? { active: false } : {}),
         student: student && typeof student === 'object' ? (student as RosterStudent) : null
       })
     }
@@ -462,6 +472,7 @@ export function generateSlot(slotId: string): SlotAllocation {
         )
       }
     }
+    recordSessionPlanVersion(slot.sessionId)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -501,6 +512,160 @@ export function getAllSessionAllocations(sessionId: string): SlotAllocation[] {
       }
     })
     .filter((item): item is SlotAllocation => Boolean(item))
+}
+
+/**
+ * Persists the session's current allocation state as a plan version and prunes
+ * older versions so only the newest {@link MAX_SESSION_PLAN_VERSIONS} remain.
+ * Must be called inside the same transaction that wrote `slot_allocations`.
+ */
+function recordSessionPlanVersion(sessionId: string): void {
+  if (!sessionId) return
+  const db = getDb()
+  const allocations = getAllSessionAllocations(sessionId)
+  if (allocations.length === 0) return
+
+  const assignedCount = allocations.reduce((sum, item) => sum + item.assignedCount, 0)
+  db.prepare(
+    `INSERT INTO session_plan_versions
+      (id, session_id, generated_at, slot_count, assigned_count, allocations_json)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    uuidv4(),
+    sessionId,
+    nowIso(),
+    allocations.length,
+    assignedCount,
+    JSON.stringify(allocations)
+  )
+
+  db.prepare(
+    `DELETE FROM session_plan_versions
+     WHERE session_id = ?
+       AND id NOT IN (
+         SELECT id FROM session_plan_versions
+         WHERE session_id = ?
+         ORDER BY generated_at DESC, rowid DESC
+         LIMIT ?
+       )`
+  ).run(sessionId, sessionId, MAX_SESSION_PLAN_VERSIONS)
+}
+
+export function listSessionPlanVersions(sessionId: string): SessionPlanVersionSummary[] {
+  return getDb()
+    .prepare(
+      `SELECT id, session_id, generated_at, slot_count, assigned_count
+       FROM session_plan_versions
+       WHERE session_id = ?
+       ORDER BY generated_at DESC, rowid DESC`
+    )
+    .all(sessionId)
+    .map((row) => ({
+      id: text(row.id),
+      sessionId: text(row.session_id),
+      generatedAt: text(row.generated_at),
+      slotCount: Number(row.slot_count ?? 0) || 0,
+      assignedCount: Number(row.assigned_count ?? 0) || 0
+    }))
+}
+
+export function getSessionPlanVersion(versionId: string): SessionPlanVersion | null {
+  const row = getDb()
+    .prepare('SELECT * FROM session_plan_versions WHERE id = ?')
+    .get(versionId)
+  if (!row) return null
+  try {
+    const parsed = JSON.parse(text(row.allocations_json)) as unknown
+    if (!Array.isArray(parsed)) return null
+    const allocations = parsed
+      .map((item) => sanitizeAllocation(item))
+      .filter((item): item is SlotAllocation => Boolean(item))
+    return {
+      id: text(row.id),
+      sessionId: text(row.session_id),
+      generatedAt: text(row.generated_at),
+      slotCount: Number(row.slot_count ?? 0) || 0,
+      assignedCount: Number(row.assigned_count ?? 0) || 0,
+      allocations
+    }
+  } catch {
+    return null
+  }
+}
+
+function syncLatestSessionPlanVersion(allocation: SlotAllocation): void {
+  const db = getDb()
+  const row = db
+    .prepare(
+      `SELECT id, allocations_json
+       FROM session_plan_versions
+       WHERE session_id = ?
+       ORDER BY generated_at DESC, rowid DESC
+       LIMIT 1`
+    )
+    .get(allocation.sessionId) as { id?: unknown; allocations_json?: unknown } | undefined
+  if (!row) return
+  try {
+    const parsed = JSON.parse(text(row.allocations_json)) as unknown
+    if (!Array.isArray(parsed)) return
+    const allocations = parsed
+      .map((item) => sanitizeAllocation(item))
+      .filter((item): item is SlotAllocation => Boolean(item))
+    const index = allocations.findIndex((item) => item.slotId === allocation.slotId)
+    if (index < 0) return
+    allocations[index] = allocation
+    const assignedCount = allocations.reduce((sum, item) => sum + item.assignedCount, 0)
+    db.prepare(
+      `UPDATE session_plan_versions
+       SET allocations_json = ?, assigned_count = ?
+       WHERE id = ?`
+    ).run(JSON.stringify(allocations), assignedCount, text(row.id))
+  } catch {
+    // History sync should never block the live allocation update.
+  }
+}
+
+export function setSeatActive(
+  slotId: string,
+  roomId: string,
+  seatId: string,
+  active: boolean
+): SlotAllocation {
+  const db = getDb()
+  const current = getAllocation(slotId)
+  if (!current) throw new Error('Generate seating first.')
+  const roomIndex = current.rooms.findIndex((room) => room.roomId === roomId)
+  if (roomIndex < 0) throw new Error('Room not found in this allocation.')
+  const targetRoom = current.rooms[roomIndex]
+  const seatIndex = targetRoom.seats.findIndex((seat) => seat.seatId === seatId)
+  if (seatIndex < 0) throw new Error('Seat not found in this allocation.')
+  const targetSeat = targetRoom.seats[seatIndex]
+  if (!targetSeat.student) throw new Error('This seat has no student assigned.')
+  if ((targetSeat.active !== false) === active) return current
+
+  const nextSeat: SeatAssignment = { ...targetSeat }
+  if (active) delete nextSeat.active
+  else nextSeat.active = false
+
+  const nextSeats = [...targetRoom.seats]
+  nextSeats[seatIndex] = nextSeat
+  const nextRooms = [...current.rooms]
+  nextRooms[roomIndex] = { ...targetRoom, seats: nextSeats }
+  const nextAllocation: SlotAllocation = { ...current, rooms: nextRooms }
+
+  db.exec('BEGIN')
+  try {
+    db.prepare('UPDATE slot_allocations SET allocation_json = ? WHERE slot_id = ?').run(
+      JSON.stringify(nextAllocation),
+      slotId
+    )
+    syncLatestSessionPlanVersion(nextAllocation)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return nextAllocation
 }
 
 function persistAllocation(allocation: SlotAllocation): void {
@@ -545,6 +710,7 @@ function persistAllocation(allocation: SlotAllocation): void {
         )
       }
     }
+    recordSessionPlanVersion(allocation.sessionId)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')

@@ -39,7 +39,6 @@ import { groupPlacementRules, placementRuleRoomLabel } from '@shared/utils/place
 import { normalizeRoom } from '@shared/utils/seatGenerator'
 import type { StrictCapacityReport } from '@shared/utils/placementEligibility'
 import { errorMessage } from '../lib/errors'
-import { buildOfficialPdfHtml } from '../pdf/officialPdf'
 import SlotEditor, { type SlotDraft } from './SlotEditor'
 import SeatingRoomView from './SeatingRoomView'
 
@@ -190,6 +189,14 @@ function ScheduleTab({
       allocation.rooms.find((room) => room.roomId === activeRoomId) ?? allocation.rooms[0] ?? null
     )
   }, [allocation, activeRoomId])
+
+  const activeRoomDeactivatedCount = useMemo(
+    () =>
+      activeRoom
+        ? activeRoom.seats.filter((seat) => Boolean(seat.student) && seat.active === false).length
+        : 0,
+    [activeRoom]
+  )
 
   const staleSlotIds = useMemo(() => {
     const stale = new Set<string>()
@@ -508,6 +515,31 @@ function ScheduleTab({
     }
   }
 
+  async function toggleSeatActive(
+    roomId: string,
+    seatId: string,
+    active: boolean
+  ): Promise<void> {
+    if (!selectedSlotId) return
+    setError(null)
+    try {
+      const result = await window.phase2.slots.setSeatActive(
+        selectedSlotId,
+        roomId,
+        seatId,
+        active
+      )
+      setAllocations((prev) => ({ ...prev, [result.slotId]: result }))
+      setNotice(
+        active
+          ? 'Seat activated — roll number color restored.'
+          : 'Seat deactivated — roll number marked in red in this plan.'
+      )
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
   function requestDeleteSlot(slot: ExamSlot): void {
     if (busy) return
     setConfirmRequest({ kind: 'delete-slot', slotId: slot.id, timeSlot: slot.timeSlot })
@@ -613,8 +645,10 @@ function ScheduleTab({
     setError(null)
     setNotice(null)
     try {
-      const html = buildOfficialPdfHtml(pages)
-      const res = await window.phase2.plan.exportPdf(html, fileName.replace(/[^\w.-]+/g, '_'))
+      const res = await window.phase2.plan.exportPdf(
+        pages,
+        fileName.replace(/[^\w.-]+/g, '_')
+      )
       if (res.ok) setNotice('PDF exported.')
       else if (!res.cancelled) setError(res.error ?? 'PDF export failed.')
     } catch (err) {
@@ -1154,6 +1188,11 @@ function ScheduleTab({
                           <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                             {activeRoom.assignedCount} / {activeRoom.capacity} seats
                           </span>
+                          {activeRoomDeactivatedCount > 0 && (
+                            <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200">
+                              {activeRoomDeactivatedCount} deactivated
+                            </span>
+                          )}
                           {highlightRegNo && (
                             <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-300">
                               Highlight: {highlightRegNo}
@@ -1183,7 +1222,17 @@ function ScheduleTab({
                               col
                             )
                           }
+                          canToggleSeats={!busy}
+                          onToggleSeatActive={(seatId, nextActive) =>
+                            void toggleSeatActive(activeRoom.roomId, seatId, nextActive)
+                          }
                         />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2">
+                        <p className="text-[11px] text-slate-500">
+                          Click a roll number to deactivate or reactivate that seat. Deactivated roll
+                          numbers appear red with strikethrough.
+                        </p>
                       </div>
                       <div className="flex flex-wrap gap-2 border-t border-slate-200 px-4 py-2">
                         {activeRoom.classCounts.map((item) => (

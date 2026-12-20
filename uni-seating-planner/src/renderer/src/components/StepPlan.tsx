@@ -1,9 +1,8 @@
 import { Fragment, useMemo, useState } from 'react'
-import { Printer, Users } from 'lucide-react'
+import { Users } from 'lucide-react'
 import type { AllocationPlan, RoomAllocation } from '@shared/utils/allocation'
 import type { Room, SeatSlot, ZoneType } from '@shared/types/room'
 import type { StudentParseResult } from '@shared/types/student'
-import universityLogoDataUrl from '../assets/university-logo.png?inline'
 
 interface Props {
   allocation: AllocationPlan | null
@@ -187,94 +186,8 @@ function RoomPlanView({ roomAlloc }: { roomAlloc: RoomAllocation }): React.JSX.E
   )
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
-function buildPdfHtml(allocation: AllocationPlan, legend: Array<{ batchCode: string; color: string }>): string {
-  const date = new Date().toLocaleString()
-  const pages = (allocation.roomAllocations ?? []).map((room) => {
-    // build simple seat grid per section
-    const sections = new Map<number, SeatSlot[]>()
-    for (const s of room.seats ?? []) {
-      if (!s) continue
-      const list = sections.get(s.sectionIndex) ?? []
-      list.push(s)
-      sections.set(s.sectionIndex, list)
-    }
-    const sectionHtml = Array.from(sections.entries()).sort((a,b)=>a[0]-b[0]).map(([idx, seats]) => {
-      const byZone: ZoneType[] = ['frontDynamic', 'fixed', 'backDynamic']
-      const zoneHtml = byZone.map((zone) => {
-        const zSeats = seats.filter((s) => s.zone === zone)
-        if (zSeats.length === 0) return ''
-        const rows = new Map<number, SeatSlot[]>()
-        for (const s of zSeats) { const l = rows.get(s.row) ?? []; l.push(s); rows.set(s.row, l); }
-        const rowsHtml = Array.from(rows.entries()).sort((a,b)=>a[0]-b[0]).map(([rowNum, rowSeats]) => {
-          rowSeats.sort((a,b)=>a.col-b.col)
-          const cells = rowSeats.map((seat) => {
-            const st = seat.assignedStudent
-            const color = st ? (legend.find(l=>l.batchCode===st.batchCode)?.color ?? '#64748b') : '#f8fafc'
-            const style = st ? `background:${color};color:#fff;border:1px solid ${color};` : 'background:#f8fafc;color:#94a3b8;border:1px dashed #cbd5e1;'
-            return `<div class="seat" style="${style}">${st ? `<div class="reg">${escapeHtml(st.regNo)}</div><div class="name">${escapeHtml(st.name)}</div>` : '<div class="name">Empty</div>'}</div>`
-          }).join('')
-          return `<div class="bench"><div class="benchlabel">Row ${rowNum}</div><div class="benchseats">${cells}</div></div>`
-        }).join('')
-        return `<div class="zone"><div class="zonelabel">${ZONE_LABEL[zone]}</div>${rowsHtml}</div>`
-      }).join('')
-      return `<div class="section"><div class="sectiontitle">Sitting ${idx}</div>${zoneHtml}</div>`
-    }).join('<div class="aisle">AISLE</div>')
-
-    const summaryRows = (room.batchSummaries ?? []).map((b) => `
-      <tr><td><span class="dot" style="background:${b.color}"></span>${escapeHtml(b.batchCode)}</td><td>${escapeHtml(b.firstRegNo)} — ${escapeHtml(b.lastRegNo)}</td><td>${b.count}</td></tr>
-    `).join('')
-
-    return `
-      <div class="page">
-        <img class="watermark" src="${universityLogoDataUrl}" alt="" />
-        <div class="pageheader">
-          <img class="headerlogo" src="${universityLogoDataUrl}" alt="" />
-          <div>
-            <h1>${escapeHtml(room.roomName)}</h1>
-            <div class="meta">Generated: ${escapeHtml(date)} · Seated: ${room.assignedCount} / ${room.totalSeats} seats</div>
-          </div>
-        </div>
-        <div class="front">FRONT — WHITEBOARD / PODIUM</div>
-        <div class="room">${sectionHtml}</div>
-        <h2>Door-Posting Summary</h2>
-        <table class="summary"><thead><tr><th>Batch</th><th>Registration Range</th><th>Count</th></tr></thead><tbody>${summaryRows || '<tr><td colspan="3">No students assigned.</td></tr>'}</tbody></table>
-      </div>`
-  }).join('')
-
-  return `<!doctype html><html><head><meta charset="UTF-8" />
-  <style>
-    body{font-family:Arial,sans-serif;color:#0f172a;margin:0;padding:0;}
-    .page{position:relative;overflow:hidden;page-break-after:always;padding:20px 24px;}
-    .page:last-child{page-break-after:auto;}
-    .page > *:not(.watermark){position:relative;z-index:1;}
-    .watermark{position:absolute;left:50%;top:50%;width:420px;height:420px;max-width:80%;object-fit:contain;opacity:.08;transform:translate(-50%,-50%);pointer-events:none;z-index:0;}
-    .pageheader{display:flex;align-items:center;gap:12px;margin-bottom:12px;}
-    .headerlogo{width:44px;height:44px;object-fit:contain;flex:none;}
-    h1{margin:0 0 4px;font-size:22px;} .meta{font-size:11px;color:#475569;margin-bottom:0;}
-    .front{background:#1e3a8a;color:#fff;text-align:center;padding:8px;border-radius:8px;font-weight:700;margin-bottom:10px;font-size:12px;}
-    .room{display:flex;gap:8px;align-items:flex-start;overflow:visible;}
-    .section{flex:1;border:1px solid #cbd5e1;border-radius:8px;padding:6px;min-width:120px;}
-    .sectiontitle{background:#0369a1;color:#fff;text-align:center;padding:4px;border-radius:6px;font-size:11px;font-weight:700;margin-bottom:6px;}
-    .aisle{width:28px;min-width:28px;align-self:stretch;background:#eff6ff;border:1px dashed #93c5fd;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:700;color:#1d4ed8;writing-mode:vertical-rl;transform:rotate(180deg);}
-    .zone{margin-bottom:6px;} .zonelabel{font-size:8px;color:#475569;text-align:center;margin-bottom:3px;font-weight:700;text-transform:uppercase;}
-    .bench{border:1px solid #e2e8f0;border-radius:6px;padding:3px;margin-bottom:4px;background:#fafafa;}
-    .benchlabel{font-size:7px;color:#64748b;margin-bottom:2px;}
-    .benchseats{display:flex;gap:3px;flex-wrap:wrap;justify-content:center;}
-    .seat{min-width:72px;max-width:100px;padding:3px 2px;border-radius:4px;text-align:center;}
-    .reg{font-size:7px;font-weight:700;line-height:1.2;word-break:break-word;} .name{font-size:6px;line-height:1.2;word-break:break-word;}
-    h2{font-size:13px;margin:14px 0 6px;}
-    table.summary{width:100%;border-collapse:collapse;font-size:10px;} .summary th,.summary td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;} .summary th{background:#f8fafc;}
-    .dot{display:inline-block;width:8px;height:8px;border-radius:999px;margin-right:6px;vertical-align:middle;}
-  </style></head><body>${pages}</body></html>`
-}
-
-export default function StepPlan({ allocation, rooms: _rooms, studentData, onExportError }: Props): React.JSX.Element {
+export default function StepPlan({ allocation, rooms: _rooms, studentData }: Props): React.JSX.Element {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
-  const [exporting, setExporting] = useState(false)
 
   const roomAllocs = allocation?.roomAllocations ?? []
   const activeId =
@@ -283,21 +196,6 @@ export default function StepPlan({ allocation, rooms: _rooms, studentData, onExp
       : (roomAllocs[0]?.roomId ?? null)
   const active = roomAllocs.find((r) => r.roomId === activeId) ?? null
   const legend = useMemo(() => buildLegend(allocation), [allocation])
-
-  async function handleExport(): Promise<void> {
-    if (!allocation) return
-    setExporting(true)
-    try {
-      const html = buildPdfHtml(allocation, legend)
-      const res = await window.planApi.exportPdf(html, `seating-plan-${new Date().toISOString().slice(0, 10)}.pdf`)
-      if (!res.ok && !res.cancelled) onExportError('PDF export failed.')
-    } catch (err) {
-      console.error(err)
-      onExportError('PDF export failed.')
-    } finally {
-      setExporting(false)
-    }
-  }
 
   if (!studentData) {
     return <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600">Load students in Step 1 first.</div>
@@ -310,18 +208,12 @@ export default function StepPlan({ allocation, rooms: _rooms, studentData, onExp
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-semibold text-slate-900">Seating Plan Preview & PDF Export</h2>
+          <h2 className="text-2xl font-semibold text-slate-900">Seating Plan Preview</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Review the generated bench-interleaved seating map per room, then export a print-ready PDF.
+            Review the generated bench-interleaved seating map per room. PDF export is available from the
+            Schedule tab.
           </p>
         </div>
-        <button
-          onClick={() => void handleExport()}
-          disabled={exporting || roomAllocs.length === 0}
-          className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-950 disabled:opacity-60"
-        >
-          <Printer size={16} /> {exporting ? 'Exporting...' : 'Export PDF'}
-        </button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_320px]">

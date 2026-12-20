@@ -186,6 +186,8 @@ export interface SeatAssignment {
   row: number
   col: number
   blocked?: boolean
+  /** False when the seat/student has been manually deactivated in the seating view. */
+  active?: boolean
   student: RosterStudent | null
 }
 
@@ -223,6 +225,18 @@ export interface SlotAllocation {
   generatedAt: string
   rosterRevision?: number
   duplicateCount?: number
+}
+
+export interface SessionPlanVersionSummary {
+  id: string
+  sessionId: string
+  generatedAt: string
+  slotCount: number
+  assignedCount: number
+}
+
+export interface SessionPlanVersion extends SessionPlanVersionSummary {
+  allocations: SlotAllocation[]
 }
 
 export interface SeatSearchResult {
@@ -278,6 +292,10 @@ export interface PdfExportResult {
   cancelled?: boolean
   filePath?: string
   error?: string
+}
+
+export interface PdfExportOptions {
+  markRepeat?: boolean
 }
 
 export interface DatabaseCounts {
@@ -374,12 +392,24 @@ export interface Phase2Api {
     regenerateColumn: (slotId: string, roomId: string, column: SeatColumnKey) => Promise<SlotAllocation>
     getAllocation: (slotId: string) => Promise<SlotAllocation | null>
     getAllSessionAllocations: (sessionId: string) => Promise<SlotAllocation[]>
+    listPlanVersions: (sessionId: string) => Promise<SessionPlanVersionSummary[]>
+    getPlanVersion: (versionId: string) => Promise<SessionPlanVersion | null>
+    setSeatActive: (
+      slotId: string,
+      roomId: string,
+      seatId: string,
+      active: boolean
+    ) => Promise<SlotAllocation>
   }
   search: {
     query: (sessionId: string, query: string, slotId?: string) => Promise<SearchResults>
   }
   plan: {
-    exportPdf: (html: string, defaultName: string) => Promise<PdfExportResult>
+    exportPdf: (
+      allocations: SlotAllocation[],
+      defaultName: string,
+      options?: PdfExportOptions
+    ) => Promise<PdfExportResult>
   }
   db: {
     exportDatabase: () => Promise<DatabaseExportResult>

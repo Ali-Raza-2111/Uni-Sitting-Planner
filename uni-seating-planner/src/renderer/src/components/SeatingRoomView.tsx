@@ -8,6 +8,8 @@ interface Props {
   highlightRegNo: string | null
   onRegenerateColumn?: (sectionIndex: number, zone: ZoneType, col: number) => void
   canRegenerate?: boolean
+  onToggleSeatActive?: (seatId: string, nextActive: boolean) => void
+  canToggleSeats?: boolean
 }
 
 const ZONE_LABEL: Record<ZoneType, string> = {
@@ -24,11 +26,13 @@ function seatId(sectionIndex: number, zone: ZoneType, row: number, col: number):
 function SeatCell({
   seat,
   highlight,
-  className
+  className,
+  onToggleActive
 }: {
   seat: SeatAssignment | undefined
   highlight: boolean
   className: string
+  onToggleActive?: () => void
 }): React.JSX.Element {
   const student = seat?.student
   if (seat?.blocked) {
@@ -39,23 +43,43 @@ function SeatCell({
       />
     )
   }
+  const deactivated = Boolean(student && seat?.active === false)
+  const clickable = Boolean(student && onToggleActive)
   return (
     <td
       data-highlight={highlight ? 'true' : undefined}
+      data-seat-active={student ? (deactivated ? 'false' : 'true') : undefined}
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      onClick={clickable ? onToggleActive : undefined}
+      onKeyDown={
+        clickable
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                onToggleActive?.()
+              }
+            }
+          : undefined
+      }
       title={
         student
-          ? `${student.regNo} — ${student.name} — ${student.classLabel}`
+          ? `${student.regNo} — ${student.name} — ${student.classLabel}\n${
+              deactivated ? 'Seat deactivated' : 'Seat active'
+            }${clickable ? (deactivated ? ' — click to activate' : ' — click to deactivate') : ''}`
           : seat
             ? 'Empty'
             : undefined
       }
       className={`h-9 min-w-[86px] border px-1 text-center align-middle text-[12px] leading-tight ${
-        student
-          ? highlight
-            ? 'border-amber-500 bg-amber-200 font-semibold text-amber-950 ring-2 ring-inset ring-amber-500'
-            : `${className} font-medium`
-          : 'border-slate-200 bg-white text-slate-300'
-      }`}
+        deactivated
+          ? 'border-rose-300 bg-rose-50 font-semibold text-rose-600 line-through'
+          : student
+            ? highlight
+              ? 'border-amber-500 bg-amber-200 font-semibold text-amber-950 ring-2 ring-inset ring-amber-500'
+              : `${className} font-medium`
+            : 'border-slate-200 bg-white text-slate-300'
+      }${clickable ? ' cursor-pointer transition hover:ring-2 hover:ring-inset hover:ring-blue-400' : ''}`}
     >
       {student ? student.regNo : '·'}
     </td>
@@ -69,7 +93,9 @@ function DynamicBlock({
   highlightRegNo,
   byId,
   onRegenerateColumn,
-  canRegenerate
+  canRegenerate,
+  onToggleSeatActive,
+  canToggleSeats
 }: {
   room: RoomSeating
   section: RoomSection
@@ -78,6 +104,8 @@ function DynamicBlock({
   byId: Map<string, SeatAssignment>
   onRegenerateColumn?: (sectionIndex: number, zone: ZoneType, col: number) => void
   canRegenerate?: boolean
+  onToggleSeatActive?: (seatId: string, nextActive: boolean) => void
+  canToggleSeats?: boolean
 }): React.JSX.Element | null {
   const config = section[zone]
   if (!config?.enabled || config.rows <= 0 || config.columns <= 0) return null
@@ -164,6 +192,11 @@ function DynamicBlock({
                         seat={seat}
                         highlight={highlight}
                         className={seatClass}
+                        onToggleActive={
+                          seat?.student && onToggleSeatActive && canToggleSeats
+                            ? () => onToggleSeatActive(seat.seatId, seat.active === false)
+                            : undefined
+                        }
                       />
                       {hasAisleAfter(colIndex + 1) && (
                         <td
@@ -188,7 +221,9 @@ export default function SeatingRoomView({
   room,
   highlightRegNo,
   onRegenerateColumn,
-  canRegenerate
+  canRegenerate,
+  onToggleSeatActive,
+  canToggleSeats
 }: Props): React.JSX.Element {
   const byId = useMemo(() => new Map(room.seats.map((seat) => [seat.seatId, seat])), [room.seats])
   const sections = useMemo(
@@ -228,6 +263,8 @@ export default function SeatingRoomView({
           byId={byId}
           onRegenerateColumn={onRegenerateColumn}
           canRegenerate={canRegenerate}
+          onToggleSeatActive={onToggleSeatActive}
+          canToggleSeats={canToggleSeats}
         />
       ))}
 
@@ -303,6 +340,11 @@ export default function SeatingRoomView({
                               seat={seat}
                               highlight={highlight}
                               className="border-slate-300 bg-slate-50 text-slate-800"
+                              onToggleActive={
+                                seat?.student && onToggleSeatActive && canToggleSeats
+                                  ? () => onToggleSeatActive(seat.seatId, seat.active === false)
+                                  : undefined
+                              }
                             />
                           )
                         })}
@@ -335,6 +377,8 @@ export default function SeatingRoomView({
           byId={byId}
           onRegenerateColumn={onRegenerateColumn}
           canRegenerate={canRegenerate}
+          onToggleSeatActive={onToggleSeatActive}
+          canToggleSeats={canToggleSeats}
         />
       ))}
     </div>

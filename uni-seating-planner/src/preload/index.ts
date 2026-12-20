@@ -19,16 +19,6 @@ const studentApi = {
   clear: () => ipcRenderer.invoke('students:clear') as Promise<{ ok: boolean }>
 }
 
-const planApi = {
-  exportPdf: (html: string, defaultName: string) =>
-    ipcRenderer.invoke('plan:exportPdf', html, defaultName) as Promise<{
-      ok: boolean
-      cancelled?: boolean
-      filePath?: string
-      error?: string
-    }>
-}
-
 const phase2: Phase2Api = {
   academic: {
     get: () => ipcRenderer.invoke('phase2:academic:get'),
@@ -74,14 +64,21 @@ const phase2: Phase2Api = {
       ipcRenderer.invoke('phase2:slots:regenerateColumn', slotId, roomId, column),
     getAllocation: (slotId) => ipcRenderer.invoke('phase2:slots:getAllocation', slotId),
     getAllSessionAllocations: (sessionId) =>
-      ipcRenderer.invoke('phase2:slots:getAllSessionAllocations', sessionId)
+      ipcRenderer.invoke('phase2:slots:getAllSessionAllocations', sessionId),
+    listPlanVersions: (sessionId) =>
+      ipcRenderer.invoke('phase2:slots:listPlanVersions', sessionId),
+    getPlanVersion: (versionId) =>
+      ipcRenderer.invoke('phase2:slots:getPlanVersion', versionId),
+    setSeatActive: (slotId, roomId, seatId, active) =>
+      ipcRenderer.invoke('phase2:slots:setSeatActive', slotId, roomId, seatId, active)
   },
   search: {
     query: (sessionId, query, slotId) =>
       ipcRenderer.invoke('phase2:search:query', sessionId, query, slotId)
   },
   plan: {
-    exportPdf: (html, defaultName) => ipcRenderer.invoke('plan:exportPdf', html, defaultName)
+    exportPdf: (allocations, defaultName, options) =>
+      ipcRenderer.invoke('plan:exportPdf', allocations, defaultName, options)
   },
   db: {
     exportDatabase: () => ipcRenderer.invoke('db:export'),
@@ -94,7 +91,6 @@ if (process.contextIsolated) {
     contextBridge.exposeInMainWorld('electron', electronAPI)
     contextBridge.exposeInMainWorld('roomApi', roomApi)
     contextBridge.exposeInMainWorld('studentApi', studentApi)
-    contextBridge.exposeInMainWorld('planApi', planApi)
     contextBridge.exposeInMainWorld('phase2', phase2)
   } catch (error) {
     console.error(error)
@@ -106,8 +102,6 @@ if (process.contextIsolated) {
   window.roomApi = roomApi
   // @ts-ignore (define in dts)
   window.studentApi = studentApi
-  // @ts-ignore (define in dts)
-  window.planApi = planApi
   // @ts-ignore (define in dts)
   window.phase2 = phase2
 }

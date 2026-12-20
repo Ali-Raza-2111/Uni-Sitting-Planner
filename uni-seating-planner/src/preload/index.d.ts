@@ -9,19 +9,11 @@ export interface StudentApi {
   clear: () => Promise<{ ok: boolean }>
 }
 
-export interface PlanApi {
-  exportPdf: (
-    html: string,
-    defaultName: string
-  ) => Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; error?: string }>
-}
-
 declare global {
   interface Window {
     electron: ElectronAPI
     roomApi: RoomApi
     studentApi: StudentApi
-    planApi: PlanApi
     phase2: Phase2Api
   }
 }

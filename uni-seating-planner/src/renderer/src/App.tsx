@@ -1,6 +1,6 @@
 import { Component, useCallback, useEffect, useState } from 'react'
 import type { ErrorInfo, ReactNode } from 'react'
-import { Database, GraduationCap, LayoutGrid, Users } from 'lucide-react'
+import { Database, GraduationCap, History, LayoutGrid, Users } from 'lucide-react'
 import universityLogo from './assets/university-logo.png'
 import type { Room } from '@shared/types/room'
 import type { AcademicData, AddDropRecord, DbStudent } from '@shared/types/phase2'
@@ -10,14 +10,16 @@ import AcademicSetup from './components/AcademicSetup'
 import StudentsTab from './components/StudentsTab'
 import RoomsTab from './components/RoomsTab'
 import ScheduleTab from './components/ScheduleTab'
+import PlanHistoryTab from './components/PlanHistoryTab'
 
-type TabId = 'academic' | 'students' | 'rooms' | 'schedule'
+type TabId = 'academic' | 'students' | 'rooms' | 'schedule' | 'plans'
 
 const TABS: Array<{ id: TabId; label: string; icon: typeof GraduationCap }> = [
   { id: 'academic', label: '1. Academic Setup', icon: GraduationCap },
   { id: 'students', label: '2. Students & Add/Drop', icon: Users },
   { id: 'rooms', label: '3. Rooms', icon: LayoutGrid },
-  { id: 'schedule', label: '4. Date Sheet & Seating', icon: Database }
+  { id: 'schedule', label: '4. Date Sheet & Seating', icon: Database },
+  { id: 'plans', label: '5. Seating Plan History', icon: History }
 ]
 
 const EMPTY_ACADEMIC: AcademicData = { batches: [], programs: [], sections: [], subjects: [] }
@@ -245,6 +247,11 @@ function App(): React.JSX.Element {
                     rosterRevision={rosterRevision}
                     onOpenRooms={() => setTab('rooms')}
                   />
+                </TabErrorBoundary>
+              </div>
+              <div className={tab === 'plans' ? '' : 'hidden'}>
+                <TabErrorBoundary name="Seating Plan History">
+                  <PlanHistoryTab active={tab === 'plans'} onOpenSchedule={() => setTab('schedule')} />
                 </TabErrorBoundary>
               </div>
             </>

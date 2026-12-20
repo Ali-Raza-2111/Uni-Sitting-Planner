@@ -1,5 +1,6 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { dialog, ipcMain } from 'electron'
 import { writeFile } from 'fs/promises'
+import { renderOfficialSeatingPlanPdf } from './pdf/officialSeatingPlanReport'
 import {
   deleteBatch,
   deleteProgram,
@@ -33,17 +34,22 @@ import {
   generateSlot,
   getAllocation,
   getAllSessionAllocations,
+  getSessionPlanVersion,
+  listSessionPlanVersions,
   listSessions,
   listSlots,
   regenerateSlotColumn,
   regenerateSlotRoom,
   renameSession,
-  saveSlot
+  saveSlot,
+  setSeatActive
 } from './db/sessionRepo'
 import { searchSession } from './db/searchRepo'
 import type {
   AddDropImportInput,
+  PdfExportOptions,
   PdfExportResult,
+  SlotAllocation,
   SlotInput,
   StudentImportInput
 } from '../shared/types/phase2'
@@ -210,6 +216,17 @@ export function registerIpc(): void {
   ipcMain.handle('phase2:slots:getAllSessionAllocations', async (_event, sessionId: string) =>
     getAllSessionAllocations(sessionId)
   )
+  ipcMain.handle('phase2:slots:listPlanVersions', async (_event, sessionId: string) =>
+    listSessionPlanVersions(sessionId)
+  )
+  ipcMain.handle('phase2:slots:getPlanVersion', async (_event, versionId: string) =>
+    getSessionPlanVersion(versionId)
+  )
+  ipcMain.handle(
+    'phase2:slots:setSeatActive',
+    async (_event, slotId: string, roomId: string, seatId: string, active: boolean) =>
+      setSeatActive(slotId, roomId, seatId, active)
+  )
 
   // Search
   ipcMain.handle(
@@ -218,40 +235,34 @@ export function registerIpc(): void {
       searchSession(sessionId, query, slotId)
   )
 
-  // PDF export
-  ipcMain.handle('plan:exportPdf', async (_event, html: string, defaultName: string) => {
-    const { canceled, filePath } = await dialog.showSaveDialog({
-      title: 'Export Seating Plan PDF',
-      defaultPath: defaultName || 'seating-plan.pdf',
-      filters: [{ name: 'PDF', extensions: ['pdf'] }]
-    })
-    if (canceled || !filePath) return { ok: false, cancelled: true } satisfies PdfExportResult
-
-    const win = new BrowserWindow({
-      show: false,
-      width: 1200,
-      height: 900,
-      webPreferences: { sandbox: true }
-    })
-    try {
-      const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
-      await win.loadURL(dataUrl)
-      const pdf = await win.webContents.printToPDF({
-        printBackground: true,
-        pageSize: 'A4',
-        landscape: false,
-        preferCSSPageSize: true,
-        margins: { top: 0, bottom: 0, left: 0, right: 0 }
+  // PDF export (Stimulsoft Reports.JS official seating plan format)
+  ipcMain.handle(
+    'plan:exportPdf',
+    async (
+      _event,
+      allocations: SlotAllocation[],
+      defaultName: string,
+      options?: PdfExportOptions
+    ) => {
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: 'Export Seating Plan PDF',
+        defaultPath: defaultName || 'seating-plan.pdf',
+        filters: [{ name: 'PDF', extensions: ['pdf'] }]
       })
-      await writeFile(filePath, pdf)
-      return { ok: true, filePath } satisfies PdfExportResult
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : 'PDF export failed.'
-      } satisfies PdfExportResult
-    } finally {
-      win.destroy()
+      if (canceled || !filePath) return { ok: false, cancelled: true } satisfies PdfExportResult
+
+      try {
+        const pdf = await renderOfficialSeatingPlanPdf(Array.isArray(allocations) ? allocations : [], {
+          markRepeat: options?.markRepeat === true
+        })
+        await writeFile(filePath, pdf)
+        return { ok: true, filePath } satisfies PdfExportResult
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'PDF export failed.'
+        } satisfies PdfExportResult
+      }
     }
-  })
+  )
 }

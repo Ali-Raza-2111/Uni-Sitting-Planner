@@ -112,6 +112,15 @@ CREATE TABLE IF NOT EXISTS slot_allocations (
   allocation_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS session_plan_versions (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES exam_sessions(id) ON DELETE CASCADE,
+  generated_at TEXT NOT NULL,
+  slot_count INTEGER NOT NULL DEFAULT 0,
+  assigned_count INTEGER NOT NULL DEFAULT 0,
+  allocations_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS seat_allocations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slot_id TEXT NOT NULL REFERENCES exam_slots(id) ON DELETE CASCADE,
@@ -137,6 +146,8 @@ CREATE INDEX IF NOT EXISTS idx_seat_alloc_session ON seat_allocations(session_id
 CREATE INDEX IF NOT EXISTS idx_seat_alloc_reg ON seat_allocations(reg_no);
 CREATE INDEX IF NOT EXISTS idx_seat_alloc_class ON seat_allocations(class_label);
 CREATE INDEX IF NOT EXISTS idx_exam_slots_session ON exam_slots(session_id);
+CREATE INDEX IF NOT EXISTS idx_session_plan_versions_session
+  ON session_plan_versions(session_id, generated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_students_section ON students(section_id);
 CREATE INDEX IF NOT EXISTS idx_add_drop_section ON add_drop_records(mapped_section_id);
 `
