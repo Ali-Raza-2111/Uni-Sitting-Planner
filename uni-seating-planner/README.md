@@ -1,34 +1,39 @@
-# uni-seating-planner
+# University Sitting Planner — App
 
-An Electron application with React and TypeScript
+Electron + React + TypeScript desktop application for the University Sitting Planner.
 
-## Recommended IDE Setup
+For full project documentation, features, and usage, see the [root README](../README.md).
 
-- [VSCode](https://code.visualstudio.com/) + [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint) + [Prettier](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode)
-
-## Project Setup
-
-### Install
+## Setup
 
 ```bash
-$ npm install
+npm install
+npm run dev
 ```
 
-### Development
+## Build
 
 ```bash
-$ npm run dev
+npm run build
 ```
 
-### Build
+Platform installers:
 
 ```bash
-# For windows
-$ npm run build:win
+npm run build:win
+npm run build:mac
+npm run build:linux
+```
 
-# For macOS
-$ npm run build:mac
+## Preview production build
 
-# For Linux
-$ npm run build:linux
+```bash
+npm run start
+```
+
+## Quality checks
+
+```bash
+npm run typecheck
+npm run lint
 ```

@@ -23,6 +23,7 @@ Thumbs.db
 
 # Generated PDFs and local databases
 seating-plan-*.pdf
+sample-outputs/
 *.db
 *.db-wal
 *.db-shm
