@@ -115,6 +115,17 @@ export interface SlotClassConfig {
 export type PlacementTargetKind = 'batch' | 'program' | 'class'
 export type PlacementPosition = 'side' | 'center' | 'whole'
 export type PlacementScopeType = 'room' | 'section'
+export type BatchSeatArea = 'side' | 'center'
+
+/**
+ * Simple global batch rule. Applies strictly to all selected rooms and all
+ * sittings. `side` allows fixed sides plus front/back chairs; `center` allows
+ * fixed center seats only (never front/back chairs).
+ */
+export interface BatchSeatRule {
+  batchCode: string
+  area: BatchSeatArea
+}
 
 export interface PlacementRule {
   targetKind: PlacementTargetKind
@@ -132,8 +143,10 @@ export interface PlacementRule {
 export interface SlotConfig {
   classes: SlotClassConfig[]
   roomIds: string[]
-  /** undefined = built-in default rules (24 sides / 26 center / on-chair). */
+  /** Advanced per-room / per-sitting placement rules (strict). */
   placementRules?: PlacementRule[]
+  /** Simplified all-room batch rules (strict). */
+  batchSeatRules?: BatchSeatRule[]
   /** Marks configs saved with the configurable rules format (v2). */
   placementRulesVersion?: number
 }

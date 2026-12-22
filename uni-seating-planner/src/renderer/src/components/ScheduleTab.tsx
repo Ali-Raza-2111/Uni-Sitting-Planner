@@ -17,6 +17,7 @@ import {
 import type {
   AcademicData,
   AddDropRecord,
+  BatchSeatRule,
   DbStudent,
   ExamSession,
   ExamSlot,
@@ -28,11 +29,9 @@ import type {
 import type { Room } from '@shared/types/room'
 import {
   addDropRecordMatchesClass,
-  buildDefaultPlacementRules,
   checkSlotCapacity,
   formatLongDate,
   formatShortDate,
-  resolveClassRoster,
   resolveUniqueSlotRoster
 } from '@shared/utils/phase2'
 import { groupPlacementRules, placementRuleRoomLabel } from '@shared/utils/placementRules'
@@ -315,7 +314,8 @@ function ScheduleTab({
       timeSlot: '',
       classes: [],
       roomIds: [],
-      placementRules: undefined
+      placementRules: undefined,
+      batchSeatRules: undefined
     })
     setError(null)
     setNotice(null)
@@ -328,7 +328,12 @@ function ScheduleTab({
       timeSlot: slot.timeSlot,
       classes: slot.config.classes.map((cls) => ({ ...cls })),
       roomIds: [...slot.config.roomIds],
-      placementRules: slot.config.placementRules ? slot.config.placementRules.map((r) => ({ ...r })) : undefined
+      placementRules: slot.config.placementRules
+        ? slot.config.placementRules.map((r) => ({ ...r }))
+        : undefined,
+      batchSeatRules: slot.config.batchSeatRules
+        ? slot.config.batchSeatRules.map((r) => ({ ...r }))
+        : undefined
     })
     setSelectedSlotId(slot.id)
     setError(null)
@@ -354,7 +359,8 @@ function ScheduleTab({
         config: {
           classes: draft.classes,
           roomIds: draft.roomIds,
-          ...(draft.placementRules !== undefined ? { placementRules: draft.placementRules } : {})
+          ...(draft.placementRules !== undefined ? { placementRules: draft.placementRules } : {}),
+          ...(draft.batchSeatRules !== undefined ? { batchSeatRules: draft.batchSeatRules } : {})
         }
       })
       setSlots(saved.slots)
@@ -388,20 +394,35 @@ function ScheduleTab({
     }
   }
 
-  function validateConfigForGeneration(config: { classes: SlotClassConfig[]; roomIds: string[]; placementRules?: PlacementRule[] }): StrictCapacityReport | null {
+  function validateConfigForGeneration(config: {
+    classes: SlotClassConfig[]
+    roomIds: string[]
+    placementRules?: PlacementRule[]
+    batchSeatRules?: BatchSeatRule[]
+  }): StrictCapacityReport | null {
     const roomMap = new Map(rooms.map((room) => [room.id, normalizeRoom(room)]))
     const selectedRooms = config.roomIds
       .map((id) => roomMap.get(id))
       .filter((room): room is Room => Boolean(room))
     if (selectedRooms.length === 0) return null
     const { roster } = resolveUniqueSlotRoster(
-      { classes: config.classes, roomIds: config.roomIds, placementRules: config.placementRules },
+      {
+        classes: config.classes,
+        roomIds: config.roomIds,
+        placementRules: config.placementRules,
+        batchSeatRules: config.batchSeatRules
+      },
       students,
       addDrop,
       academic.sections,
       academic.programs
     )
-    const report = checkSlotCapacity(selectedRooms, roster, config.placementRules).report
+    const report = checkSlotCapacity(
+      selectedRooms,
+      roster,
+      config.placementRules,
+      config.batchSeatRules
+    ).report
     return report.valid ? null : report
   }
 
@@ -898,42 +919,52 @@ function ScheduleTab({
                       ))}
                     </div>
                     {(() => {
-                      const slotRooms = rooms.filter((room) => selectedSlot.config.roomIds.includes(room.id))
-                      const batchCodeSet = new Set<string>()
-                      for (const cls of selectedSlot.config.classes) {
-                        const roster = resolveClassRoster(
-                          cls,
-                          students,
-                          addDrop,
-                          academic.sections,
-                          academic.programs
-                        )
-                        for (const student of roster) {
-                          const code = String(student.batchCode ?? '').trim().toLowerCase()
-                          if (!code) continue
-                          batchCodeSet.add(code)
-                          const prefix = code.split('-')[0]
-                          if (prefix) batchCodeSet.add(prefix)
-                        }
-                      }
-                      const rules = selectedSlot.config.placementRules !== undefined
-                        ? selectedSlot.config.placementRules
-                        : buildDefaultPlacementRules(slotRooms, [...batchCodeSet])
-                      if (rules.length === 0) return null
+                      const batchRules = selectedSlot.config.batchSeatRules ?? []
+                      const advancedRules = selectedSlot.config.placementRules ?? []
+                      if (batchRules.length === 0 && advancedRules.length === 0) return null
                       return (
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Placement:</span>
-                          {groupPlacementRules(rules).map((group) => {
+                          <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                            Placement:
+                          </span>
+                          {batchRules.map((rule) => (
+                            <span
+                              key={rule.batchCode}
+                              className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200"
+                            >
+                              Batch {rule.batchCode} →{' '}
+                              {rule.area === 'side' ? 'Sides + Front/Back chairs' : 'Center only'}
+                              <span className="font-normal text-slate-500">
+                                {' '}(strict · all rooms &amp; sittings)
+                              </span>
+                            </span>
+                          ))}
+                          {groupPlacementRules(advancedRules).map((group) => {
                             const roomLabel = placementRuleRoomLabel(
                               group.roomIds,
                               selectedSlot.config.roomIds,
                               rooms
                             )
-                            const scope = group.scopeType === 'room' ? 'All sittings' : `Sitting ${group.sectionIndex ?? 1}`
-                            const chair = group.zone === 'fixed' ? ' · Fixed seats' : group.zone === 'frontDynamic' ? ' · Front chair' : group.zone === 'backDynamic' ? ' · Back chair' : ''
+                            const scope =
+                              group.scopeType === 'room'
+                                ? 'All sittings'
+                                : `Sitting ${group.sectionIndex ?? 1}`
+                            const chair =
+                              group.zone === 'fixed'
+                                ? ' · Fixed seats'
+                                : group.zone === 'frontDynamic'
+                                  ? ' · Front chair'
+                                  : group.zone === 'backDynamic'
+                                    ? ' · Back chair'
+                                    : ''
                             return (
-                              <span key={group.key} className={`rounded-md px-2 py-1 text-xs font-medium ring-1 ${group.strict ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-slate-50 text-slate-700 ring-slate-200'}`}>
-                                {group.targetKind}: {group.targetValue} · {roomLabel} · {scope}{chair} → {group.position}{group.strict ? ' (strict)' : ''}
+                              <span
+                                key={group.key}
+                                className="rounded-md bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200"
+                              >
+                                {group.targetKind}: {group.targetValue} · {roomLabel} · {scope}
+                                {chair} → {group.position}
+                                {group.strict ? ' (strict)' : ''}
                               </span>
                             )
                           })}

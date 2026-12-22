@@ -5,6 +5,7 @@ import { listAddDrop, listStudents } from './studentRepo'
 import { getAllRooms } from './roomRepo'
 import type { Room } from '../../shared/types/room'
 import type {
+  BatchSeatRule,
   ExamSession,
   ExamSlot,
   PlacementRule,
@@ -105,9 +106,30 @@ function sanitizeConfig(raw: unknown): SlotConfig {
         })
         .filter((r) => r !== null) as PlacementRule[])
     : []
-  return hasRules
-    ? { classes, roomIds, placementRules, placementRulesVersion: 2 }
-    : { classes, roomIds }
+  const rawBatchRules = (value as { batchSeatRules?: unknown }).batchSeatRules
+  const hasBatchRules = Array.isArray(rawBatchRules)
+  const batchSeatRules: BatchSeatRule[] = hasBatchRules
+    ? (() => {
+        const seen = new Set<string>()
+        const list: BatchSeatRule[] = []
+        for (const item of rawBatchRules) {
+          const rec = (item ?? {}) as Record<string, unknown>
+          const batchCode = String(rec.batchCode ?? '').trim()
+          const area = rec.area === 'center' ? 'center' : rec.area === 'side' ? 'side' : null
+          if (!batchCode || !area) continue
+          const key = batchCode.toLowerCase()
+          if (seen.has(key)) continue
+          seen.add(key)
+          list.push({ batchCode, area })
+        }
+        return list
+      })()
+    : []
+  const config: SlotConfig = { classes, roomIds }
+  if (hasRules) config.placementRules = placementRules
+  if (hasBatchRules) config.batchSeatRules = batchSeatRules
+  if (hasRules || hasBatchRules) config.placementRulesVersion = 2
+  return config
 }
 
 function parseConfig(value: string): SlotConfig {
@@ -741,14 +763,24 @@ export function regenerateSlotRoom(slotId: string, roomId: string): SlotAllocati
   if (roster.length <= 1) throw new Error('Not enough students in this room to regenerate.')
 
   const previousRoomSignature = roomSeatingSignature(target)
-  let regenerated = allocateRoomOnly(target.room, roster, current.config.placementRules)
+  let regenerated = allocateRoomOnly(
+    target.room,
+    roster,
+    current.config.placementRules,
+    current.config.batchSeatRules
+  )
   if (roomSeatingSignature(regenerated) === previousRoomSignature) {
     const swapped = swapSameQueueStudents(regenerated)
     if (swapped !== regenerated) {
       regenerated = swapped
     } else {
       for (let attempt = 0; attempt < 24; attempt++) {
-        const candidate = allocateRoomOnly(target.room, roster, current.config.placementRules)
+        const candidate = allocateRoomOnly(
+          target.room,
+          roster,
+          current.config.placementRules,
+          current.config.batchSeatRules
+        )
         if (roomSeatingSignature(candidate) !== previousRoomSignature) {
           regenerated = candidate
           break

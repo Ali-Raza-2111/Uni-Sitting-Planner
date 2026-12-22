@@ -2,6 +2,7 @@ import type { Room, SeatSlot, ZoneType } from '../types/room'
 import type {
   AcademicSection,
   AddDropRecord,
+  BatchSeatRule,
   ClassCount,
   DbStudent,
   Program,
@@ -25,6 +26,7 @@ import {
   validateStrictCapacity,
   type StrictCapacityReport
 } from './placementEligibility'
+import { placementRuleKey } from './placementRules'
 import { fullInternalAisles, generateRoomSeats, normalizeRoom } from './seatGenerator'
 
 export function formatLongDate(isoDate: string): string {
@@ -1138,70 +1140,74 @@ function emptyRoomSeating(room: Room): RoomSeating {
   }
 }
 
-function hasBatchPrefix(batchCodes: Iterable<string>, prefix: string): boolean {
-  const wanted = prefix.trim().toLowerCase()
-  for (const raw of batchCodes) {
-    const code = String(raw ?? '').trim().toLowerCase()
-    if (!code) continue
-    if (code === wanted || code.startsWith(wanted + '-')) return true
-  }
-  return false
-}
-
 /**
- * Default placement rules: 24 batch on sides, 26 batch in center, and on-chair
- * seats follow the sides batch (24). Generated for every room/sitting.
+ * Expand simple global batch rules into strict per-room / per-sitting rules.
+ * `side` allows fixed side columns plus front/back chairs; `center` allows
+ * fixed center columns only (never front/back chairs).
  */
-export function buildDefaultPlacementRules(
+export function buildBatchSeatPlacementRules(
   rooms: Room[],
-  batchCodes: Iterable<string>
+  batchSeatRules: BatchSeatRule[] | undefined
 ): PlacementRule[] {
-  const hasDefaultBatches =
-    hasBatchPrefix(batchCodes, '24') || hasBatchPrefix(batchCodes, '26')
-  if (!hasDefaultBatches) return []
+  if (!batchSeatRules || batchSeatRules.length === 0) return []
   const rules: PlacementRule[] = []
-  for (const room of rooms) {
-    for (const section of room.sections ?? []) {
-      rules.push({
-        targetKind: 'batch',
-        targetValue: '24',
-        roomId: room.id,
-        scopeType: 'section',
-        sectionIndex: section.sectionIndex,
-        zone: 'fixed',
-        position: 'side',
-        strict: true
-      })
-      rules.push({
-        targetKind: 'batch',
-        targetValue: '24',
-        roomId: room.id,
-        scopeType: 'section',
-        sectionIndex: section.sectionIndex,
-        zone: 'frontDynamic',
-        position: 'whole',
-        strict: true
-      })
-      rules.push({
-        targetKind: 'batch',
-        targetValue: '24',
-        roomId: room.id,
-        scopeType: 'section',
-        sectionIndex: section.sectionIndex,
-        zone: 'backDynamic',
-        position: 'whole',
-        strict: true
-      })
-      rules.push({
-        targetKind: 'batch',
-        targetValue: '26',
-        roomId: room.id,
-        scopeType: 'section',
-        sectionIndex: section.sectionIndex,
-        zone: 'fixed',
-        position: 'center',
-        strict: true
-      })
+  const seen = new Set<string>()
+  const push = (rule: PlacementRule): void => {
+    const key = placementRuleKey(rule, true)
+    if (seen.has(key)) return
+    seen.add(key)
+    rules.push(rule)
+  }
+  for (const batchRule of batchSeatRules) {
+    const batchCode = String(batchRule.batchCode ?? '').trim()
+    if (!batchCode) continue
+    const area = batchRule.area === 'center' ? 'center' : 'side'
+    for (const room of rooms) {
+      for (const section of room.sections ?? []) {
+        if (area === 'side') {
+          push({
+            targetKind: 'batch',
+            targetValue: batchCode,
+            roomId: room.id,
+            scopeType: 'section',
+            sectionIndex: section.sectionIndex,
+            zone: 'fixed',
+            position: 'side',
+            strict: true
+          })
+          push({
+            targetKind: 'batch',
+            targetValue: batchCode,
+            roomId: room.id,
+            scopeType: 'section',
+            sectionIndex: section.sectionIndex,
+            zone: 'frontDynamic',
+            position: 'whole',
+            strict: true
+          })
+          push({
+            targetKind: 'batch',
+            targetValue: batchCode,
+            roomId: room.id,
+            scopeType: 'section',
+            sectionIndex: section.sectionIndex,
+            zone: 'backDynamic',
+            position: 'whole',
+            strict: true
+          })
+        } else {
+          push({
+            targetKind: 'batch',
+            targetValue: batchCode,
+            roomId: room.id,
+            scopeType: 'section',
+            sectionIndex: section.sectionIndex,
+            zone: 'fixed',
+            position: 'center',
+            strict: true
+          })
+        }
+      }
     }
   }
   return rules
@@ -1425,33 +1431,32 @@ function restoreQueueState(queues: Queue[], snapshot: number[]): void {
 
 export function resolveSlotPlacementRules(
   rooms: Room[],
-  roster: RosterStudent[],
-  explicitRules?: PlacementRule[]
+  _roster: RosterStudent[],
+  explicitRules?: PlacementRule[],
+  batchSeatRules?: BatchSeatRule[]
 ): PlacementRule[] {
-  if (explicitRules !== undefined) {
-    return explicitRules.map((rule) => ({ ...rule, strict: true }))
+  const rules: PlacementRule[] = []
+  const seen = new Set<string>()
+  const push = (rule: PlacementRule): void => {
+    const strictRule: PlacementRule = { ...rule, strict: true }
+    const key = placementRuleKey(strictRule, true)
+    if (seen.has(key)) return
+    seen.add(key)
+    rules.push(strictRule)
   }
-  const batchCodes = new Set<string>()
-  for (const student of roster) {
-    const code = String(student.batchCode ?? '').trim().toLowerCase()
-    if (!code) continue
-    batchCodes.add(code)
-    const prefix = code.split('-')[0]
-    if (prefix) batchCodes.add(prefix)
-  }
-  return buildDefaultPlacementRules(rooms, batchCodes).map((rule) => ({
-    ...rule,
-    strict: true
-  }))
+  for (const rule of explicitRules ?? []) push(rule)
+  for (const rule of buildBatchSeatPlacementRules(rooms, batchSeatRules)) push(rule)
+  return rules
 }
 
 export function checkSlotCapacity(
   roomsInput: Room[],
   roster: RosterStudent[],
-  explicitRules?: PlacementRule[]
+  explicitRules?: PlacementRule[],
+  batchSeatRules?: BatchSeatRule[]
 ): { report: StrictCapacityReport; rules: PlacementRule[] } {
   const rooms = roomsInput.map((room) => normalizeRoom(room))
-  const rules = resolveSlotPlacementRules(rooms, roster, explicitRules)
+  const rules = resolveSlotPlacementRules(rooms, roster, explicitRules, batchSeatRules)
   const report = validateStrictCapacity({ rooms, rules, roster })
   return { report, rules }
 }
@@ -1600,17 +1605,33 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
   const { report, rules: placementRules } = checkSlotCapacity(
     rooms,
     input.roster,
-    input.config.placementRules
+    input.config.placementRules,
+    input.config.batchSeatRules
   )
   if (!report.valid) throw new Error(formatStrictCapacityError(report))
   const { roomSeatings, unassigned } = runAllocationCore(rooms, input.roster, placementRules)
   const assignedCount = roomSeatings.reduce((sum, room) => sum + room.assignedCount, 0)
+  const savedConfig: SlotConfig = {
+    ...input.config,
+    ...(input.config.placementRules !== undefined
+      ? {
+          placementRules: input.config.placementRules.map((rule) => ({
+            ...rule,
+            strict: true
+          }))
+        }
+      : {}),
+    ...(input.config.batchSeatRules !== undefined
+      ? { batchSeatRules: input.config.batchSeatRules.map((rule) => ({ ...rule })) }
+      : {}),
+    placementRulesVersion: 2
+  }
   return {
     slotId: input.slotId,
     sessionId: input.sessionId,
     examDate: input.examDate,
     timeSlot: input.timeSlot,
-    config: { ...input.config, placementRules, placementRulesVersion: 2 },
+    config: savedConfig,
     rooms: roomSeatings,
     totalStudents: input.roster.length,
     assignedCount,
@@ -1622,10 +1643,16 @@ export function allocateSlot(input: AllocateSlotInput): SlotAllocation {
 export function allocateRoomOnly(
   room: Room,
   roster: RosterStudent[],
-  placementRules?: PlacementRule[]
+  placementRules?: PlacementRule[],
+  batchSeatRules?: BatchSeatRule[]
 ): RoomSeating {
   const normalizedRoom = normalizeRoom(room)
-  const { report, rules } = checkSlotCapacity([normalizedRoom], roster, placementRules)
+  const { report, rules } = checkSlotCapacity(
+    [normalizedRoom],
+    roster,
+    placementRules,
+    batchSeatRules
+  )
   if (!report.valid) throw new Error(formatStrictCapacityError(report))
   const { roomSeatings } = runAllocationCore([normalizedRoom], roster, rules)
   return roomSeatings[0] ?? emptyRoomSeating(normalizedRoom)
