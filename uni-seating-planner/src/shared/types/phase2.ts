@@ -410,6 +410,11 @@ export interface Phase2Api {
       defaultName: string,
       options?: PdfExportOptions
     ) => Promise<PdfExportResult>
+    exportDocx: (
+      allocations: SlotAllocation[],
+      defaultName: string,
+      options?: PdfExportOptions
+    ) => Promise<PdfExportResult>
   }
   db: {
     exportDatabase: () => Promise<DatabaseExportResult>
