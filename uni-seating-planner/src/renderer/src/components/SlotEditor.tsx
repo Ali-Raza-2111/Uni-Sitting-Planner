@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Search, Users, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, Search, Users, X } from 'lucide-react'
 import type {
   AcademicData,
   AddDropRecord,
@@ -79,6 +79,9 @@ export default function SlotEditor({
   const [ruleZone, setRuleZone] = useState<'' | NonNullable<PlacementRule['zone']>>('')
   const [batchRuleCode, setBatchRuleCode] = useState('')
   const [batchRuleArea, setBatchRuleArea] = useState<BatchSeatArea>('side')
+  const [simpleRulesOpen, setSimpleRulesOpen] = useState(true)
+  const [advancedRulesOpen, setAdvancedRulesOpen] = useState(false)
+  const [roomsOpen, setRoomsOpen] = useState(draft.classes.length > 0)
   const [blockingReport, setBlockingReport] = useState<StrictCapacityReport | null>(null)
   const rulesRef = useRef<HTMLDivElement | null>(null)
 
@@ -209,13 +212,23 @@ export default function SlotEditor({
   const batchSeatRules = useMemo(() => draft.batchSeatRules ?? [], [draft.batchSeatRules])
   const groupedRules = useMemo(() => groupPlacementRules(advancedRules), [advancedRules])
 
+  function batchRuleKey(code: string): string {
+    return code.trim().toLowerCase()
+  }
+
+  function areaOwner(area: BatchSeatArea, excludeBatchCode?: string): BatchSeatRule | undefined {
+    const exclude = excludeBatchCode ? batchRuleKey(excludeBatchCode) : ''
+    return batchSeatRules.find(
+      (rule) => rule.area === area && batchRuleKey(rule.batchCode) !== exclude
+    )
+  }
+
   function addBatchSeatRule(): void {
     const batchCode = batchRuleCode.trim()
     if (!batchCode) return
-    const key = batchCode.toLowerCase()
-    const others = batchSeatRules.filter(
-      (rule) => rule.batchCode.trim().toLowerCase() !== key
-    )
+    if (areaOwner(batchRuleArea, batchCode)) return
+    const key = batchRuleKey(batchCode)
+    const others = batchSeatRules.filter((rule) => batchRuleKey(rule.batchCode) !== key)
     onChange({
       ...draft,
       batchSeatRules: [...others, { batchCode, area: batchRuleArea }]
@@ -224,6 +237,7 @@ export default function SlotEditor({
   }
 
   function updateBatchSeatRuleArea(batchCode: string, area: BatchSeatArea): void {
+    if (areaOwner(area, batchCode)) return
     onChange({
       ...draft,
       batchSeatRules: batchSeatRules.map((rule) =>
@@ -357,6 +371,7 @@ export default function SlotEditor({
     const sibling = draft.classes.find((cls) => cls.subjectName === subject.courseName)
     const group =
       sibling?.paperGroup ?? Math.max(1, ...draft.classes.map((cls) => cls.paperGroup + 1), 1)
+    setRoomsOpen(true)
     onChange({
       ...draft,
       classes: [
@@ -604,223 +619,277 @@ export default function SlotEditor({
           <div ref={rulesRef} className="rounded-xl border border-slate-200 bg-white">
             <div className="border-b border-slate-200 px-4 py-3">
               <h3 className="text-sm font-semibold text-slate-900">Seat Placement Rules</h3>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Strict rules. Use simple batch rules for all rooms/sittings, or advanced rules for specific rooms/sittings. Generation is blocked when seats are short.
-              </p>
             </div>
-            <div className="space-y-3 p-3">
-              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-800">
-                    Simple batch rules · all selected rooms &amp; sittings
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-500">
-                    Side = fixed sides + front/back chairs. Center = fixed center only (never front/back chairs).
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <select
-                    value={batchRuleCode}
-                    onChange={(e) => setBatchRuleCode(e.target.value)}
-                    className={`${inputClass} max-w-[150px]`}
-                  >
-                    <option value="">Select batch</option>
-                    {batchRuleOptions.map((code) => (
-                      <option key={code} value={code}>
-                        {code}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-                    <input
-                      type="radio"
-                      name="simple-batch-area"
-                      checked={batchRuleArea === 'side'}
-                      onChange={() => setBatchRuleArea('side')}
-                      className="h-3.5 w-3.5"
-                    />
-                    Side + Front/Back chairs
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-                    <input
-                      type="radio"
-                      name="simple-batch-area"
-                      checked={batchRuleArea === 'center'}
-                      onChange={() => setBatchRuleArea('center')}
-                      className="h-3.5 w-3.5"
-                    />
-                    Center only
-                  </label>
-                  <button
-                    type="button"
-                    onClick={addBatchSeatRule}
-                    disabled={!batchRuleCode.trim()}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    Add batch rule
-                  </button>
-                </div>
-                {batchSeatRules.length === 0 ? (
-                  <p className="text-[11px] text-slate-500">
-                    No batch rules. Seating is unrestricted unless advanced rules are added.
-                  </p>
-                ) : (
-                  <div className="space-y-1">
-                    {batchSeatRules.map((rule, index) => (
-                      <div
-                        key={rule.batchCode}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200"
+            <div className="space-y-2 p-3">
+              <div className="rounded-lg border border-slate-200 bg-slate-50">
+                <button
+                  type="button"
+                  onClick={() => setSimpleRulesOpen((value) => !value)}
+                  className="flex w-full items-center justify-between px-3 py-2.5 text-left"
+                >
+                  <span className="text-xs font-semibold text-slate-800">Simple batch rules</span>
+                  <ChevronDown
+                    size={15}
+                    className={`text-slate-500 transition-transform ${simpleRulesOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {simpleRulesOpen && (
+                  <div className="space-y-2 border-t border-slate-200 p-3">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <select
+                        value={batchRuleCode}
+                        onChange={(e) => setBatchRuleCode(e.target.value)}
+                        className={`${inputClass} max-w-[150px]`}
                       >
-                        <span className="font-medium text-slate-800">
-                          Batch {rule.batchCode}
-                          <span className="ml-1 font-normal text-slate-500">· all rooms &amp; sittings · strict</span>
-                        </span>
-                        <div className="flex items-center gap-2.5">
-                          <label className="inline-flex items-center gap-1 text-slate-600">
-                            <input
-                              type="radio"
-                              name={`batch-rule-${index}-${rule.batchCode}`}
-                              checked={rule.area === 'side'}
-                              onChange={() => updateBatchSeatRuleArea(rule.batchCode, 'side')}
-                              className="h-3.5 w-3.5"
-                            />
-                            Side + chairs
-                          </label>
-                          <label className="inline-flex items-center gap-1 text-slate-600">
-                            <input
-                              type="radio"
-                              name={`batch-rule-${index}-${rule.batchCode}`}
-                              checked={rule.area === 'center'}
-                              onChange={() => updateBatchSeatRuleArea(rule.batchCode, 'center')}
-                              className="h-3.5 w-3.5"
-                            />
-                            Center only
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => removeBatchSeatRule(rule.batchCode)}
-                            aria-label={`Remove batch ${rule.batchCode} rule`}
-                            className="text-slate-400 hover:text-rose-600"
-                          >
-                            ×
-                          </button>
-                        </div>
+                        <option value="">Select batch</option>
+                        {batchRuleOptions.map((code) => (
+                          <option key={code} value={code}>
+                            {code}
+                          </option>
+                        ))}
+                      </select>
+                      {(() => {
+                        const sideOwner = areaOwner('side', batchRuleCode)
+                        const centerOwner = areaOwner('center', batchRuleCode)
+                        const sideDisabled = Boolean(sideOwner)
+                        const centerDisabled = Boolean(centerOwner)
+                        const areaDisabled = Boolean(areaOwner(batchRuleArea, batchRuleCode))
+                        return (
+                          <>
+                            <label
+                              title={sideOwner ? `Used by batch ${sideOwner.batchCode}` : undefined}
+                              className={`inline-flex items-center gap-1.5 text-xs ${
+                                sideDisabled ? 'cursor-not-allowed text-slate-400' : 'text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="simple-batch-area"
+                                checked={batchRuleArea === 'side'}
+                                disabled={sideDisabled}
+                                onChange={() => setBatchRuleArea('side')}
+                                className="h-3.5 w-3.5"
+                              />
+                              Side + Front/Back chairs
+                            </label>
+                            <label
+                              title={centerOwner ? `Used by batch ${centerOwner.batchCode}` : undefined}
+                              className={`inline-flex items-center gap-1.5 text-xs ${
+                                centerDisabled ? 'cursor-not-allowed text-slate-400' : 'text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="simple-batch-area"
+                                checked={batchRuleArea === 'center'}
+                                disabled={centerDisabled}
+                                onChange={() => setBatchRuleArea('center')}
+                                className="h-3.5 w-3.5"
+                              />
+                              Center only
+                            </label>
+                            <button
+                              type="button"
+                              onClick={addBatchSeatRule}
+                              disabled={!batchRuleCode.trim() || areaDisabled}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              Add batch rule
+                            </button>
+                          </>
+                        )
+                      })()}
+                    </div>
+                    {batchSeatRules.length > 0 && (
+                      <div className="space-y-1">
+                        {batchSeatRules.map((rule, index) => {
+                          const sideOwner = areaOwner('side', rule.batchCode)
+                          const centerOwner = areaOwner('center', rule.batchCode)
+                          const sideDisabled = Boolean(sideOwner)
+                          const centerDisabled = Boolean(centerOwner)
+                          return (
+                            <div
+                              key={rule.batchCode}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200"
+                            >
+                              <span className="font-medium text-slate-800">Batch {rule.batchCode}</span>
+                              <div className="flex items-center gap-2.5">
+                                <label
+                                  title={sideOwner ? `Used by batch ${sideOwner.batchCode}` : undefined}
+                                  className={`inline-flex items-center gap-1 ${
+                                    sideDisabled ? 'cursor-not-allowed text-slate-400' : 'text-slate-600'
+                                  }`}
+                                >
+                                  <input
+                                    type="radio"
+                                    name={`batch-rule-${index}-${rule.batchCode}`}
+                                    checked={rule.area === 'side'}
+                                    disabled={sideDisabled}
+                                    onChange={() => updateBatchSeatRuleArea(rule.batchCode, 'side')}
+                                    className="h-3.5 w-3.5"
+                                  />
+                                  Side + chairs
+                                </label>
+                                <label
+                                  title={centerOwner ? `Used by batch ${centerOwner.batchCode}` : undefined}
+                                  className={`inline-flex items-center gap-1 ${
+                                    centerDisabled ? 'cursor-not-allowed text-slate-400' : 'text-slate-600'
+                                  }`}
+                                >
+                                  <input
+                                    type="radio"
+                                    name={`batch-rule-${index}-${rule.batchCode}`}
+                                    checked={rule.area === 'center'}
+                                    disabled={centerDisabled}
+                                    onChange={() => updateBatchSeatRuleArea(rule.batchCode, 'center')}
+                                    className="h-3.5 w-3.5"
+                                  />
+                                  Center only
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => removeBatchSeatRule(rule.batchCode)}
+                                  aria-label={`Remove batch ${rule.batchCode} rule`}
+                                  className="text-slate-400 hover:text-rose-600"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        })}
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </div>
 
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-slate-800">Advanced per-room / per-sitting rules</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <select value={ruleTargetKind} onChange={(e) => { setRuleTargetKind(e.target.value as 'batch'|'program'|'class'); setRuleTargetValue('') }} className={inputClass}>
-                    <option value="batch">Batch</option>
-                    <option value="program">Program</option>
-                    <option value="class">Class</option>
-                  </select>
-                  <select value={ruleTargetValue} onChange={(e) => setRuleTargetValue(e.target.value)} className={inputClass}>
-                    <option value="">Select {ruleTargetKind}</option>
-                    {(ruleTargetKind === 'batch' ? batchOptions : ruleTargetKind === 'program' ? programOptions : classOptions).map((v) => (
-                      <option key={v} value={v}>{v}</option>
-                    ))}
-                  </select>
-                  <select
-                    value={ruleAllRooms ? '__all__' : (ruleRoomId && selectedRooms.some((r) => r.id === ruleRoomId) ? ruleRoomId : (selectedRooms[0]?.id ?? ''))}
-                    onChange={(e) => {
-                      if (e.target.value === '__all__') {
-                        setRuleAllRooms(true)
-                        return
-                      }
-                      setRuleAllRooms(false)
-                      setRuleRoomId(e.target.value)
-                      setRuleSectionIndex(1)
-                    }}
-                    className={inputClass}
-                    disabled={selectedRooms.length === 0}
-                  >
-                    <option value="__all__">{selectedRooms.length === 0 ? 'Select rooms first' : `All selected rooms (${selectedRooms.length})`}</option>
-                    {selectedRooms.map((room) => (
-                      <option key={room.id} value={room.id}>{room.name}</option>
-                    ))}
-                  </select>
-                  <select value={ruleScopeType} onChange={(e) => setRuleScopeType(e.target.value as 'room'|'section')} className={inputClass}>
-                    <option value="room">All sittings</option>
-                    <option value="section">Specific sitting</option>
-                  </select>
-                  {ruleScopeType === 'section' && (
-                    <select value={String(effectiveRuleSectionIndex)} onChange={(e) => setRuleSectionIndex(Number(e.target.value) || 1)} className={inputClass}>
-                      {ruleSittingIndexes.map((sectionIndex) => (
-                        <option key={sectionIndex} value={sectionIndex}>Sitting {sectionIndex}</option>
-                      ))}
-                      {ruleSittingIndexes.length === 0 && <option value="1">Sitting 1</option>}
-                    </select>
-                  )}
-                  <select value={rulePosition} onChange={(e) => setRulePosition(e.target.value as 'side'|'center'|'whole')} className={inputClass}>
-                    <option value="side">Side columns</option>
-                    <option value="center">Center columns</option>
-                    <option value="whole">Whole (all seats)</option>
-                  </select>
-                  <select value={ruleZone} onChange={(e) => setRuleZone(e.target.value as '' | NonNullable<PlacementRule['zone']>)} className={inputClass}>
-                    <option value="">All zones</option>
-                    <option value="fixed">Fixed seats</option>
-                    <option value="frontDynamic">Front chairs</option>
-                    <option value="backDynamic">Back chairs</option>
-                  </select>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-slate-500">Rules are strict. Use this when a specific room, program, or class needs a different seat area.</p>
-                  <button
-                    type="button"
-                    onClick={addPlacementRule}
-                    disabled={!ruleTargetValue.trim() || ruleExpansionCount === 0}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    Add rule{ruleExpansionCount > 1 ? ` · ${ruleExpansionCount} rooms` : ''}
-                  </button>
-                </div>
-                {groupedRules.length === 0 ? (
-                  <p className="text-[11px] text-slate-500">No advanced rules.</p>
-                ) : (
-                  <div className="max-h-[180px] space-y-1 overflow-auto">
-                    {groupedRules.map((group) => {
-                      const roomLabel = placementRuleRoomLabel(
-                        group.roomIds,
-                        selectedRooms.map((room) => room.id),
-                        rooms
-                      )
-                      const scope = group.scopeType === 'room' ? 'All sittings' : `Sitting ${group.sectionIndex ?? 1}`
-                      const zoneLabel =
-                        group.zone === 'fixed'
-                          ? 'Fixed seats'
-                          : group.zone === 'frontDynamic'
-                            ? 'Front chair'
-                            : group.zone === 'backDynamic'
-                              ? 'Back chair'
-                              : ''
-                      return (
-                        <div
-                          key={group.key}
-                          className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-                        >
-                          <span className="min-w-0 truncate">
-                            <span className="font-medium capitalize">{group.targetKind} {group.targetValue}</span>
-                            <span className="text-slate-400"> · </span>{roomLabel}
-                            <span className="text-slate-400"> · </span>{scope}{zoneLabel ? ` · ${zoneLabel}` : ''}
-                            <span className="text-slate-400"> → </span><span className="capitalize">{group.position}</span>
-                            {group.strict && <span className="ml-1 text-[10px] font-semibold uppercase text-amber-700">strict</span>}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => removePlacementRuleGroup(group.indices)}
-                            aria-label="Remove rule"
-                            className="text-slate-400 hover:text-rose-600"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      )
-                    })}
+              <div className="rounded-lg border border-slate-200 bg-white">
+                <button
+                  type="button"
+                  onClick={() => setAdvancedRulesOpen((value) => !value)}
+                  className="flex w-full items-center justify-between px-3 py-2.5 text-left"
+                >
+                  <span className="text-xs font-semibold text-slate-800">
+                    Advanced rules
+                    {groupedRules.length > 0 && (
+                      <span className="ml-1 font-normal text-slate-500">({groupedRules.length})</span>
+                    )}
+                  </span>
+                  <ChevronDown
+                    size={15}
+                    className={`text-slate-500 transition-transform ${advancedRulesOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {advancedRulesOpen && (
+                  <div className="space-y-2 border-t border-slate-200 p-3">
+                    <div className="grid grid-cols-2 gap-2">
+                      <select value={ruleTargetKind} onChange={(e) => { setRuleTargetKind(e.target.value as 'batch'|'program'|'class'); setRuleTargetValue('') }} className={inputClass}>
+                        <option value="batch">Batch</option>
+                        <option value="program">Program</option>
+                        <option value="class">Class</option>
+                      </select>
+                      <select value={ruleTargetValue} onChange={(e) => setRuleTargetValue(e.target.value)} className={inputClass}>
+                        <option value="">Select {ruleTargetKind}</option>
+                        {(ruleTargetKind === 'batch' ? batchOptions : ruleTargetKind === 'program' ? programOptions : classOptions).map((v) => (
+                          <option key={v} value={v}>{v}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={ruleAllRooms ? '__all__' : (ruleRoomId && selectedRooms.some((r) => r.id === ruleRoomId) ? ruleRoomId : (selectedRooms[0]?.id ?? ''))}
+                        onChange={(e) => {
+                          if (e.target.value === '__all__') {
+                            setRuleAllRooms(true)
+                            return
+                          }
+                          setRuleAllRooms(false)
+                          setRuleRoomId(e.target.value)
+                          setRuleSectionIndex(1)
+                        }}
+                        className={inputClass}
+                        disabled={selectedRooms.length === 0}
+                      >
+                        <option value="__all__">{selectedRooms.length === 0 ? 'Select rooms first' : `All selected rooms (${selectedRooms.length})`}</option>
+                        {selectedRooms.map((room) => (
+                          <option key={room.id} value={room.id}>{room.name}</option>
+                        ))}
+                      </select>
+                      <select value={ruleScopeType} onChange={(e) => setRuleScopeType(e.target.value as 'room'|'section')} className={inputClass}>
+                        <option value="room">All sittings</option>
+                        <option value="section">Specific sitting</option>
+                      </select>
+                      {ruleScopeType === 'section' && (
+                        <select value={String(effectiveRuleSectionIndex)} onChange={(e) => setRuleSectionIndex(Number(e.target.value) || 1)} className={inputClass}>
+                          {ruleSittingIndexes.map((sectionIndex) => (
+                            <option key={sectionIndex} value={sectionIndex}>Sitting {sectionIndex}</option>
+                          ))}
+                          {ruleSittingIndexes.length === 0 && <option value="1">Sitting 1</option>}
+                        </select>
+                      )}
+                      <select value={rulePosition} onChange={(e) => setRulePosition(e.target.value as 'side'|'center'|'whole')} className={inputClass}>
+                        <option value="side">Side columns</option>
+                        <option value="center">Center columns</option>
+                        <option value="whole">Whole (all seats)</option>
+                      </select>
+                      <select value={ruleZone} onChange={(e) => setRuleZone(e.target.value as '' | NonNullable<PlacementRule['zone']>)} className={inputClass}>
+                        <option value="">All zones</option>
+                        <option value="fixed">Fixed seats</option>
+                        <option value="frontDynamic">Front chairs</option>
+                        <option value="backDynamic">Back chairs</option>
+                      </select>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={addPlacementRule}
+                        disabled={!ruleTargetValue.trim() || ruleExpansionCount === 0}
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Add rule{ruleExpansionCount > 1 ? ` · ${ruleExpansionCount} rooms` : ''}
+                      </button>
+                    </div>
+                    {groupedRules.length > 0 && (
+                      <div className="max-h-[180px] space-y-1 overflow-auto">
+                        {groupedRules.map((group) => {
+                          const roomLabel = placementRuleRoomLabel(
+                            group.roomIds,
+                            selectedRooms.map((room) => room.id),
+                            rooms
+                          )
+                          const scope = group.scopeType === 'room' ? 'All sittings' : `Sitting ${group.sectionIndex ?? 1}`
+                          const zoneLabel =
+                            group.zone === 'fixed'
+                              ? 'Fixed seats'
+                              : group.zone === 'frontDynamic'
+                                ? 'Front chair'
+                                : group.zone === 'backDynamic'
+                                  ? 'Back chair'
+                                  : ''
+                          return (
+                            <div
+                              key={group.key}
+                              className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                            >
+                              <span className="min-w-0 truncate">
+                                <span className="font-medium capitalize">{group.targetKind} {group.targetValue}</span>
+                                <span className="text-slate-400"> · </span>{roomLabel}
+                                <span className="text-slate-400"> · </span>{scope}{zoneLabel ? ` · ${zoneLabel}` : ''}
+                                <span className="text-slate-400"> → </span><span className="capitalize">{group.position}</span>
+                                {group.strict && <span className="ml-1 text-[10px] font-semibold uppercase text-amber-700">strict</span>}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removePlacementRuleGroup(group.indices)}
+                                aria-label="Remove rule"
+                                className="text-slate-400 hover:text-rose-600"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -828,44 +897,58 @@ export default function SlotEditor({
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white">
-            <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
-              <h3 className="text-sm font-semibold text-slate-900">Rooms</h3>
-              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                {draft.roomIds.length} selected
+            <button
+              type="button"
+              onClick={() => setRoomsOpen((value) => !value)}
+              className={`flex w-full items-center justify-between gap-2 px-4 py-3 text-left ${
+                roomsOpen ? 'border-b border-slate-200' : ''
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">Rooms</h3>
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                  {draft.roomIds.length} selected
+                </span>
               </span>
-            </div>
-            <div className="max-h-[240px] space-y-1 overflow-auto p-2">
-              {rooms.map((room) => {
-                const stats = calculateRoomStats(room)
-                const selected = draft.roomIds.includes(room.id)
-                return (
-                  <label
-                    key={room.id}
-                    className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 ${
-                      selected
-                        ? 'border-blue-900 bg-blue-50/50'
-                        : 'border-transparent hover:bg-slate-50'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      onChange={() => toggleRoom(room.id)}
-                      className="h-3.5 w-3.5 rounded border-slate-300"
-                    />
-                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">
-                      {room.name}
-                    </span>
-                    <span className="text-xs text-slate-500">{stats.totalCapacity} seats</span>
-                  </label>
-                )
-              })}
-              {rooms.length === 0 && (
-                <p className="px-3 py-6 text-center text-xs text-slate-500">
-                  No rooms saved. Add rooms first.
-                </p>
-              )}
-            </div>
+              <ChevronDown
+                size={15}
+                className={`text-slate-500 transition-transform ${roomsOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {roomsOpen && (
+              <div className="max-h-[240px] space-y-1 overflow-auto p-2">
+                {rooms.map((room) => {
+                  const stats = calculateRoomStats(room)
+                  const selected = draft.roomIds.includes(room.id)
+                  return (
+                    <label
+                      key={room.id}
+                      className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 ${
+                        selected
+                          ? 'border-blue-900 bg-blue-50/50'
+                          : 'border-transparent hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() => toggleRoom(room.id)}
+                        className="h-3.5 w-3.5 rounded border-slate-300"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">
+                        {room.name}
+                      </span>
+                      <span className="text-xs text-slate-500">{stats.totalCapacity} seats</span>
+                    </label>
+                  )
+                })}
+                {rooms.length === 0 && (
+                  <p className="px-3 py-6 text-center text-xs text-slate-500">
+                    No rooms saved. Add rooms first.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           <div

@@ -933,10 +933,7 @@ function ScheduleTab({
                               className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200"
                             >
                               Batch {rule.batchCode} →{' '}
-                              {rule.area === 'side' ? 'Sides + Front/Back chairs' : 'Center only'}
-                              <span className="font-normal text-slate-500">
-                                {' '}(strict · all rooms &amp; sittings)
-                              </span>
+                              {rule.area === 'side' ? 'Sides + chairs' : 'Center only'}
                             </span>
                           ))}
                           {groupPlacementRules(advancedRules).map((group) => {
