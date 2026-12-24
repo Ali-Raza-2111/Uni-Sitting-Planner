@@ -1,7 +1,6 @@
 import { Fragment, useMemo } from 'react'
 import type { RoomSeating, SeatAssignment } from '@shared/types/phase2'
 import type { RoomSection, ZoneType } from '@shared/types/room'
-import { fullInternalAisles } from '@shared/utils/seatGenerator'
 
 interface Props {
   room: RoomSeating
@@ -12,15 +11,96 @@ interface Props {
   canToggleSeats?: boolean
 }
 
-const ZONE_LABEL: Record<ZoneType, string> = {
-  frontDynamic: 'Front On-Chair',
-  fixed: 'Fixed',
-  backDynamic: 'Back On-Chair'
+type DynZone = Extract<ZoneType, 'frontDynamic' | 'backDynamic'>
+
+interface ZonePlan {
+  rows: number
+  cols: number
+  byGrid: Map<number, number>
 }
+
+interface SectionPlan {
+  section: RoomSection
+  index: number
+  grid: number
+  fixedCols: number
+  fixedRows: number
+  front: ZonePlan
+  back: ZonePlan
+}
+
+type GridColumn = { aisle: true } | { aisle: false; plan: SectionPlan; col: number }
 
 function seatId(sectionIndex: number, zone: ZoneType, row: number, col: number): string {
   const tag = zone === 'frontDynamic' ? 'FRONT' : zone === 'backDynamic' ? 'BACK' : 'FIXED'
   return `S${sectionIndex}-${tag}-R${row}-C${col}`
+}
+
+// Same column placement as the official PDF so on-screen seats match the room plan.
+function dynamicPosition(count: number, grid: number, j: number): number {
+  if (count <= 1) return Math.floor((grid - 1) / 2)
+  return Math.round((j * (grid - 1)) / (count - 1))
+}
+
+function zoneSize(
+  room: RoomSeating,
+  section: RoomSection,
+  zone: DynZone
+): { rows: number; cols: number } {
+  const config = section[zone]
+  if (!config?.enabled) return { rows: 0, cols: 0 }
+  const hasStudents = room.seats.some(
+    (seat) => seat.sectionIndex === section.sectionIndex && seat.zone === zone && seat.student
+  )
+  if (!hasStudents) return { rows: 0, cols: 0 }
+  return {
+    rows: Math.max(1, Math.floor(config.rows)),
+    cols: Math.max(1, Math.floor(config.columns))
+  }
+}
+
+function placeZone(size: { rows: number; cols: number }, grid: number): ZonePlan {
+  const byGrid = new Map<number, number>()
+  for (let j = 0; j < size.cols; j++) byGrid.set(dynamicPosition(size.cols, grid, j), j + 1)
+  return { rows: size.rows, cols: size.cols, byGrid }
+}
+
+function planRoom(room: RoomSeating): SectionPlan[] {
+  const plans: SectionPlan[] = []
+  const sections = [...(room.room.sections ?? [])].sort(
+    (a, b) => a.sectionIndex - b.sectionIndex
+  )
+  for (const section of sections) {
+    const fixedOn =
+      section.fixed?.enabled && section.fixed.columns > 0 && section.fixed.rows > 0
+    const fixedCols = fixedOn ? Math.floor(section.fixed.columns) : 0
+    const fixedRows = fixedOn ? Math.floor(section.fixed.rows) : 0
+    const frontSize = zoneSize(room, section, 'frontDynamic')
+    const backSize = zoneSize(room, section, 'backDynamic')
+    const grid = Math.max(fixedCols, frontSize.cols, backSize.cols)
+    if (grid === 0) continue
+    plans.push({
+      section,
+      index: section.sectionIndex,
+      grid,
+      fixedCols,
+      fixedRows,
+      front: placeZone(frontSize, grid),
+      back: placeZone(backSize, grid)
+    })
+  }
+  return plans
+}
+
+function buildGridColumns(plans: SectionPlan[]): GridColumn[] {
+  const columns: GridColumn[] = []
+  plans.forEach((plan, i) => {
+    if (i > 0) columns.push({ aisle: true })
+    for (let col = 0; col < plan.grid; col++) {
+      columns.push({ aisle: false, plan, col })
+    }
+  })
+  return columns
 }
 
 function SeatCell({
@@ -86,136 +166,12 @@ function SeatCell({
   )
 }
 
-function DynamicBlock({
-  room,
-  section,
-  zone,
-  highlightRegNo,
-  byId,
-  onRegenerateColumn,
-  canRegenerate,
-  onToggleSeatActive,
-  canToggleSeats
-}: {
-  room: RoomSeating
-  section: RoomSection
-  zone: Extract<ZoneType, 'frontDynamic' | 'backDynamic'>
-  highlightRegNo: string | null
-  byId: Map<string, SeatAssignment>
-  onRegenerateColumn?: (sectionIndex: number, zone: ZoneType, col: number) => void
-  canRegenerate?: boolean
-  onToggleSeatActive?: (seatId: string, nextActive: boolean) => void
-  canToggleSeats?: boolean
-}): React.JSX.Element | null {
-  const config = section[zone]
-  if (!config?.enabled || config.rows <= 0 || config.columns <= 0) return null
-  const seats = room.seats.filter(
-    (seat) => seat.sectionIndex === section.sectionIndex && seat.zone === zone
-  )
-  if (!seats.some((seat) => seat.student)) return null
-
-  const labels = [
-    ...new Set(
-      seats.filter((seat) => seat.student).map((seat) => seat.student?.classLabel ?? '')
-    )
-  ].filter(Boolean)
-  const seatClass =
-    zone === 'frontDynamic'
-      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-      : 'border-amber-200 bg-amber-50 text-amber-900'
-  const aisles = new Set(fullInternalAisles(config.columns))
-  const hasAisleAfter = (col: number): boolean => col < config.columns && aisles.has(col)
-
-  return (
-    <div className="mb-4">
-      <div className="mb-1 flex items-center gap-2">
-        <span
-          className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ring-1 ${
-            zone === 'frontDynamic'
-              ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-              : 'bg-amber-50 text-amber-700 ring-amber-200'
-          }`}
-        >
-          {ZONE_LABEL[zone]}
-        </span>
-        <span className="text-xs font-medium text-slate-700">{labels.join(' · ')}</span>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="border-collapse">
-          <tbody>
-            <tr>
-              {Array.from({ length: config.columns }, (_, i) => {
-                const colNumber = i + 1
-                const colHasStudents = Array.from({ length: config.rows }, (_, rowIndex) =>
-                  byId.get(seatId(section.sectionIndex, zone, rowIndex + 1, colNumber))
-                ).some((seat) => seat?.student)
-                return (
-                <Fragment key={`on-${i}`}>
-                  <th className="border border-slate-200 bg-slate-50 px-1 py-0.5 text-[12px] font-semibold text-slate-600">
-                    <div className="flex flex-col items-center gap-0.5">
-                      <span>On-Chair</span>
-                      {onRegenerateColumn && (
-                        <button
-                          type="button"
-                          disabled={!canRegenerate || !colHasStudents}
-                          onClick={() => onRegenerateColumn(section.sectionIndex, zone, colNumber)}
-                          className="rounded px-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
-                          title="Regenerate this column"
-                        >
-                          ↻
-                        </button>
-                      )}
-                    </div>
-                  </th>
-                  {hasAisleAfter(colNumber) && (
-                    <th
-                      className="w-3 min-w-[12px] border-0 bg-transparent p-0"
-                      title="Aisle between chairs"
-                    />
-                  )}
-                </Fragment>
-              )})}
-            </tr>
-            {Array.from({ length: config.rows }, (_, rowIndex) => {
-              const rowNumber = rowIndex + 1
-              const rowSeats = Array.from({ length: config.columns }, (_, colIndex) =>
-                byId.get(seatId(section.sectionIndex, zone, rowNumber, colIndex + 1))
-              )
-              return (
-              <tr key={`dyn-${zone}-${rowIndex}`}>
-                {rowSeats.map((seat, colIndex) => {
-                  const highlight =
-                    !!highlightRegNo && seat?.student?.regNo === highlightRegNo
-                  return (
-                    <Fragment key={`dyn-cell-${rowIndex}-${colIndex}`}>
-                      <SeatCell
-                        seat={seat}
-                        highlight={highlight}
-                        className={seatClass}
-                        onToggleActive={
-                          seat?.student && onToggleSeatActive && canToggleSeats
-                            ? () => onToggleSeatActive(seat.seatId, seat.active === false)
-                            : undefined
-                        }
-                      />
-                      {hasAisleAfter(colIndex + 1) && (
-                        <td
-                          className="w-3 min-w-[12px] border-0 bg-transparent p-0"
-                          title="Aisle between chairs"
-                        />
-                      )}
-                    </Fragment>
-                  )
-                })}
-
-              </tr>
-            )})}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  )
-}
+const EMPTY_CELL = 'h-9 min-w-[86px] border-0 bg-transparent p-0'
+const HEADER_EMPTY_CELL = 'min-w-[86px] border-0 bg-transparent p-0'
+const EMPTY_AISLE = 'w-5 min-w-[20px] border-x border-slate-200 bg-slate-50 p-0'
+const HEADER_AISLE = 'w-5 min-w-[20px] border-0 bg-transparent p-0'
+const REGEN_BUTTON =
+  'rounded px-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40'
 
 export default function SeatingRoomView({
   room,
@@ -224,23 +180,58 @@ export default function SeatingRoomView({
   canRegenerate,
   onToggleSeatActive,
   canToggleSeats
-}: Props): React.JSX.Element {
+}: Props): React.JSX.Element | null {
   const byId = useMemo(() => new Map(room.seats.map((seat) => [seat.seatId, seat])), [room.seats])
-  const sections = useMemo(
-    () => [...(room.room.sections ?? [])].sort((a, b) => a.sectionIndex - b.sectionIndex),
-    [room.room.sections]
-  )
-  const fixedSections = sections.filter((section) => section.fixed?.enabled)
-  const fixedRows = fixedSections.reduce(
-    (max, section) => Math.max(max, Math.max(0, section.fixed.rows)),
-    0
-  )
+  const plans = useMemo(() => planRoom(room), [room])
+  const columns = useMemo(() => buildGridColumns(plans), [plans])
 
-  function columnLabels(section: RoomSection, col: number): string[] {
+  if (plans.length === 0) return null
+
+  const maxFront = Math.max(0, ...plans.map((plan) => plan.front.rows))
+  const maxFixed = Math.max(0, ...plans.map((plan) => plan.fixedRows))
+  const maxBack = Math.max(0, ...plans.map((plan) => plan.back.rows))
+
+  function hasStudentsInColumn(
+    sectionIndex: number,
+    zone: ZoneType,
+    rows: number,
+    col: number
+  ): boolean {
+    return Array.from({ length: rows }, (_, rowIndex) =>
+      byId.get(seatId(sectionIndex, zone, rowIndex + 1, col))
+    ).some((seat) => seat?.student)
+  }
+
+  function toggleProps(seat: SeatAssignment | undefined): (() => void) | undefined {
+    if (!seat?.student || !onToggleSeatActive || !canToggleSeats) return undefined
+    return () => onToggleSeatActive(seat.seatId, seat.active === false)
+  }
+
+  function regenerateButton(
+    sectionIndex: number,
+    zone: ZoneType,
+    col: number,
+    colHasStudents: boolean
+  ): React.JSX.Element | null {
+    if (!onRegenerateColumn) return null
+    return (
+      <button
+        type="button"
+        disabled={!canRegenerate || !colHasStudents}
+        onClick={() => onRegenerateColumn(sectionIndex, zone, col)}
+        className={REGEN_BUTTON}
+        title="Regenerate this column"
+      >
+        ↻
+      </button>
+    )
+  }
+
+  function fixedColumnLabels(sectionIndex: number, col: number): string[] {
     const set = new Set<string>()
     for (const seat of room.seats) {
       if (
-        seat.sectionIndex === section.sectionIndex &&
+        seat.sectionIndex === sectionIndex &&
         seat.zone === 'fixed' &&
         seat.col === col &&
         seat.student
@@ -251,136 +242,209 @@ export default function SeatingRoomView({
     return [...set]
   }
 
+  function renderDynamicHeaderRow(zone: DynZone): React.JSX.Element {
+    const label = zone === 'frontDynamic' ? 'Front On-Chair' : 'Back On-Chair'
+    return (
+      <tr>
+        {columns.map((column, columnIndex) => {
+          if (column.aisle) {
+            return <th key={`${zone}-header-aisle-${columnIndex}`} className={HEADER_AISLE} />
+          }
+          const { plan, col } = column
+          const zonePlan = zone === 'frontDynamic' ? plan.front : plan.back
+          const dynCol = zonePlan.byGrid.get(col)
+          if (dynCol === undefined || zonePlan.rows === 0) {
+            return (
+              <th
+                key={`${zone}-header-empty-${plan.index}-${col}`}
+                className={HEADER_EMPTY_CELL}
+              />
+            )
+          }
+          return (
+            <th
+              key={`${zone}-header-${plan.index}-${col}`}
+              scope="col"
+              className="border border-slate-200 bg-slate-50 px-1 py-0.5 text-[11px] font-semibold leading-tight text-slate-600"
+            >
+              <div className="flex flex-col items-center gap-0.5">
+                <span>{label}</span>
+                {regenerateButton(
+                  plan.index,
+                  zone,
+                  dynCol,
+                  hasStudentsInColumn(plan.index, zone, zonePlan.rows, dynCol)
+                )}
+              </div>
+            </th>
+          )
+        })}
+      </tr>
+    )
+  }
+
+  function renderDynamicRows(
+    zone: DynZone,
+    maxRows: number,
+    seatClass: string
+  ): React.JSX.Element[] {
+    return Array.from({ length: maxRows }, (_, rowIndex) => {
+      const rowNumber = rowIndex + 1
+      return (
+        <tr key={`${zone}-row-${rowNumber}`}>
+          {columns.map((column, columnIndex) => {
+            if (column.aisle) {
+              return <td key={`${zone}-aisle-${rowNumber}-${columnIndex}`} className={EMPTY_AISLE} />
+            }
+            const { plan, col } = column
+            const zonePlan = zone === 'frontDynamic' ? plan.front : plan.back
+            const dynCol = zonePlan.byGrid.get(col)
+            if (dynCol === undefined || rowNumber > zonePlan.rows) {
+              return (
+                <td key={`${zone}-empty-${rowNumber}-${plan.index}-${col}`} className={EMPTY_CELL} />
+              )
+            }
+            const seat = byId.get(seatId(plan.index, zone, rowNumber, dynCol))
+            const highlight = !!highlightRegNo && seat?.student?.regNo === highlightRegNo
+            return (
+              <SeatCell
+                key={`${zone}-${rowNumber}-${plan.index}-${col}`}
+                seat={seat}
+                highlight={highlight}
+                className={seatClass}
+                onToggleActive={toggleProps(seat)}
+              />
+            )
+          })}
+        </tr>
+      )
+    })
+  }
+
   return (
-    <div className="space-y-3">
-      {sections.map((section) => (
-        <DynamicBlock
-          key={`front-${section.id}`}
-          room={room}
-          section={section}
-          zone="frontDynamic"
-          highlightRegNo={highlightRegNo}
-          byId={byId}
-          onRegenerateColumn={onRegenerateColumn}
-          canRegenerate={canRegenerate}
-          onToggleSeatActive={onToggleSeatActive}
-          canToggleSeats={canToggleSeats}
-        />
-      ))}
+    <div className="overflow-x-auto">
+      <table className="border-collapse">
+        <thead>
+          <tr>
+            {plans.map((plan, index) => (
+              <Fragment key={`section-heading-${plan.section.id}`}>
+                {index > 0 && <th className={HEADER_AISLE} />}
+                <th
+                  colSpan={plan.grid}
+                  className="border border-slate-200 bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700"
+                >
+                  {plan.section.label || `Sitting ${plan.index}`}
+                </th>
+              </Fragment>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {maxFront > 0 && (
+            <>
+              {renderDynamicHeaderRow('frontDynamic')}
+              {renderDynamicRows('frontDynamic', maxFront, 'border-emerald-200 bg-emerald-50 text-emerald-900')}
+            </>
+          )}
 
-      {fixedSections.length > 0 && fixedRows > 0 && (
-        <div>
-          <div className="mb-1 flex items-center gap-2">
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[12px] font-semibold text-slate-700 ring-1 ring-slate-200">
-              Fixed
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="border-collapse">
-              <thead>
-                <tr>
-                  {fixedSections.map((section, sectionIndex) => (
-                    <Fragment key={`head-${section.id}`}>
-                      {Array.from({ length: section.fixed.columns }, (_, colIndex) => {
-                        const colNumber = colIndex + 1
-                        const labels = columnLabels(section, colNumber)
-                        const colHasStudents = Array.from({ length: fixedRows }, (_, rowIndex) =>
-                          byId.get(seatId(section.sectionIndex, 'fixed', rowIndex + 1, colNumber))
-                        ).some((seat) => seat?.student)
-                        return (
-                          <th
-                            key={`head-${section.id}-${colIndex}`}
-                            className="border border-slate-300 bg-slate-50 px-1 py-1 text-[12px] font-semibold leading-tight text-slate-700"
-                          >
-                            <div className="flex flex-col items-center gap-0.5">
-                              <span>{labels.length > 0 ? labels.join(' / ') : '—'}</span>
-                              {onRegenerateColumn && (
-                                <button
-                                  type="button"
-                                  disabled={!canRegenerate || !colHasStudents}
-                                  onClick={() => onRegenerateColumn(section.sectionIndex, 'fixed', colNumber)}
-                                  className="rounded px-1 text-[10px] font-medium text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
-                                  title="Regenerate this column"
-                                >
-                                  ↻
-                                </button>
-                              )}
-                            </div>
-                          </th>
-                        )
-                      })}
-                      {sectionIndex < fixedSections.length - 1 && (
-                        <th
-                          key={`aisle-head-${section.id}`}
-                          className="w-6 border border-slate-300 bg-slate-100 px-0 py-1 align-middle text-[12px] font-semibold text-slate-500"
-                        >
-                          <span className="inline-block [writing-mode:vertical-rl]">AISLE</span>
-                        </th>
-                      )}
-                    </Fragment>
-                  ))}
+          {maxFront > 0 && maxFixed > 0 && (
+            <tr aria-hidden="true">
+              <td colSpan={columns.length} className="h-2 border-0 bg-transparent p-0" />
+            </tr>
+          )}
 
-                </tr>
-              </thead>
-              <tbody>
-                {Array.from({ length: fixedRows }, (_, rowIndex) => {
+          {maxFixed > 0 && (
+            <>
+              <tr>
+                {columns.map((column, columnIndex) => {
+                  if (column.aisle) {
+                    return (
+                      <td
+                        key={`fixed-header-aisle-${columnIndex}`}
+                        rowSpan={1 + maxFixed}
+                        className="w-5 min-w-[20px] border border-slate-300 bg-slate-100 p-0 text-center align-middle text-[11px] font-semibold text-slate-500"
+                      >
+                        <span className="inline-block [writing-mode:vertical-rl]">AISLE</span>
+                      </td>
+                    )
+                  }
+                  const { plan, col } = column
+                  if (plan.fixedRows === 0 || col >= plan.fixedCols) {
+                    return (
+                      <th
+                        key={`fixed-header-empty-${plan.index}-${col}`}
+                        className={HEADER_EMPTY_CELL}
+                      />
+                    )
+                  }
+                  const labels = fixedColumnLabels(plan.index, col + 1)
                   return (
-                  <tr key={`fixed-row-${rowIndex}`}>
-                    {fixedSections.map((section, sectionIndex) => (
-                      <Fragment key={`fixed-${rowIndex}-${section.id}`}>
-                        {Array.from({ length: section.fixed.columns }, (_, colIndex) => {
-                          const seat = byId.get(
-                            seatId(section.sectionIndex, 'fixed', rowIndex + 1, colIndex + 1)
-                          )
-                          const highlight =
-                            !!highlightRegNo && seat?.student?.regNo === highlightRegNo
-                          return (
-                            <SeatCell
-                              key={`fixed-cell-${rowIndex}-${colIndex}`}
-                              seat={seat}
-                              highlight={highlight}
-                              className="border-slate-300 bg-slate-50 text-slate-800"
-                              onToggleActive={
-                                seat?.student && onToggleSeatActive && canToggleSeats
-                                  ? () => onToggleSeatActive(seat.seatId, seat.active === false)
-                                  : undefined
-                              }
-                            />
-                          )
-                        })}
-                        {sectionIndex < fixedSections.length - 1 && (
-                          <td
-                            key={`aisle-${rowIndex}-${section.id}`}
-                            className="w-6 border border-slate-300 bg-slate-100 text-center text-[11px] text-slate-500"
-                          >
-                            <span className="inline-block [writing-mode:vertical-rl]">AISLE</span>
-                          </td>
+                    <th
+                      key={`fixed-header-${plan.index}-${col}`}
+                      scope="col"
+                      className="border border-slate-300 bg-slate-50 px-1 py-1 text-[12px] font-semibold leading-tight text-slate-700"
+                    >
+                      <div className="flex flex-col items-center gap-0.5">
+                        <span>{labels.length > 0 ? labels.join(' / ') : '—'}</span>
+                        {regenerateButton(
+                          plan.index,
+                          'fixed',
+                          col + 1,
+                          hasStudentsInColumn(plan.index, 'fixed', plan.fixedRows, col + 1)
                         )}
-                      </Fragment>
-                    ))}
-
+                      </div>
+                    </th>
+                  )
+                })}
+              </tr>
+              {Array.from({ length: maxFixed }, (_, rowIndex) => {
+                const rowNumber = rowIndex + 1
+                return (
+                  <tr key={`fixed-row-${rowNumber}`}>
+                    {columns.map((column, columnIndex) => {
+                      if (column.aisle) return null
+                      const { plan, col } = column
+                      if (rowNumber > plan.fixedRows || col >= plan.fixedCols) {
+                        return (
+                          <td
+                            key={`fixed-empty-${rowNumber}-${plan.index}-${col}-${columnIndex}`}
+                            className={EMPTY_CELL}
+                          />
+                        )
+                      }
+                      const seat = byId.get(seatId(plan.index, 'fixed', rowNumber, col + 1))
+                      const highlight =
+                        !!highlightRegNo && seat?.student?.regNo === highlightRegNo
+                      return (
+                        <SeatCell
+                          key={`fixed-${rowNumber}-${plan.index}-${col}`}
+                          seat={seat}
+                          highlight={highlight}
+                          className="border-slate-300 bg-slate-50 text-slate-800"
+                          onToggleActive={toggleProps(seat)}
+                        />
+                      )
+                    })}
                   </tr>
-                )})}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                )
+              })}
+            </>
+          )}
 
-      {sections.map((section) => (
-        <DynamicBlock
-          key={`back-${section.id}`}
-          room={room}
-          section={section}
-          zone="backDynamic"
-          highlightRegNo={highlightRegNo}
-          byId={byId}
-          onRegenerateColumn={onRegenerateColumn}
-          canRegenerate={canRegenerate}
-          onToggleSeatActive={onToggleSeatActive}
-          canToggleSeats={canToggleSeats}
-        />
-      ))}
+          {maxBack > 0 && (maxFront > 0 || maxFixed > 0) && (
+            <tr aria-hidden="true">
+              <td colSpan={columns.length} className="h-2 border-0 bg-transparent p-0" />
+            </tr>
+          )}
+
+          {maxBack > 0 && (
+            <>
+              {renderDynamicHeaderRow('backDynamic')}
+              {renderDynamicRows('backDynamic', maxBack, 'border-amber-200 bg-amber-50 text-amber-900')}
+            </>
+          )}
+        </tbody>
+      </table>
     </div>
   )
 }
