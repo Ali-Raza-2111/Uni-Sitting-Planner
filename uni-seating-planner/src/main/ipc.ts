@@ -1,7 +1,6 @@
 import { dialog, ipcMain } from 'electron'
 import { writeFile } from 'fs/promises'
 import { buildOfficialPdf } from './pdf/officialPdf'
-import { buildOfficialDocx } from './pdf/officialDocx'
 import {
   deleteBatch,
   deleteProgram,
@@ -267,38 +266,4 @@ export function registerIpc(): void {
     }
   )
 
-  // Word export (real .docx tables, one section/page per room)
-  ipcMain.handle(
-    'plan:exportDocx',
-    async (
-      _event,
-      allocations: SlotAllocation[],
-      defaultName: string,
-      options?: PdfExportOptions
-    ) => {
-      const fallbackName = defaultName || 'seating-plan.docx'
-      const wordName = /\.docx$/i.test(fallbackName)
-        ? fallbackName
-        : fallbackName.replace(/\.pdf$/i, '') + '.docx'
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        title: 'Export Seating Plan Word',
-        defaultPath: wordName,
-        filters: [{ name: 'Word Document', extensions: ['docx'] }]
-      })
-      if (canceled || !filePath) return { ok: false, cancelled: true } satisfies PdfExportResult
-
-      try {
-        const docx = await buildOfficialDocx(Array.isArray(allocations) ? allocations : [], {
-          markRepeat: options?.markRepeat === true
-        })
-        await writeFile(filePath, docx)
-        return { ok: true, filePath } satisfies PdfExportResult
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : 'Word export failed.'
-        } satisfies PdfExportResult
-      }
-    }
-  )
 }
