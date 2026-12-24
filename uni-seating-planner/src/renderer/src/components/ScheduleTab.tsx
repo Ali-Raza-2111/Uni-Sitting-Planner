@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileText,
   MapPin,
   Pencil,
   Plus,
@@ -637,7 +638,7 @@ function ScheduleTab({
     setNotice(null)
   }
 
-  async function exportPdf(scope: 'room' | 'slot' | 'session'): Promise<void> {
+  async function exportPlan(format: 'pdf' | 'word', scope: 'room' | 'slot' | 'session'): Promise<void> {
     if (!selectedSessionId) return
     const generated = Object.values(allocations).sort(
       (a, b) => a.examDate.localeCompare(b.examDate) || a.timeSlot.localeCompare(b.timeSlot)
@@ -647,31 +648,32 @@ function ScheduleTab({
       return
     }
 
+    const ext = format === 'word' ? 'docx' : 'pdf'
     let pages: SlotAllocation[] = generated
     let fileName: string
     if (scope === 'room') {
       if (!allocation || !activeRoom) return
       pages = [{ ...allocation, rooms: [activeRoom] }]
-      fileName = `seating-${allocation.examDate}-${activeRoom.roomName}.pdf`
+      fileName = `seating-${allocation.examDate}-${activeRoom.roomName}.${ext}`
     } else if (scope === 'slot') {
       if (!allocation) return
       pages = [allocation]
-      fileName = `seating-${allocation.examDate}.pdf`
+      fileName = `seating-${allocation.examDate}.${ext}`
     } else {
       const session = sessions.find((item) => item.id === selectedSessionId)
-      fileName = `seating-${session?.title ?? 'session'}.pdf`
+      fileName = `seating-${session?.title ?? 'session'}.${ext}`
     }
 
     setBusy(true)
     setError(null)
     setNotice(null)
     try {
-      const res = await window.phase2.plan.exportPdf(
-        pages,
-        fileName.replace(/[^\w.-]+/g, '_')
-      )
-      if (res.ok) setNotice('PDF exported.')
-      else if (!res.cancelled) setError(res.error ?? 'PDF export failed.')
+      const exportPlanApi =
+        format === 'word' ? window.phase2.plan.exportDocx : window.phase2.plan.exportPdf
+      const res = await exportPlanApi(pages, fileName.replace(/[^\w.-]+/g, '_'))
+      if (res.ok) setNotice(format === 'word' ? 'Word exported.' : 'PDF exported.')
+      else if (!res.cancelled)
+        setError(res.error ?? (format === 'word' ? 'Word export failed.' : 'PDF export failed.'))
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -1036,25 +1038,46 @@ function ScheduleTab({
                           <RefreshCw size={13} /> Regenerate Room
                         </button>
                         <button
-                          onClick={() => void exportPdf('room')}
+                          onClick={() => void exportPlan('pdf', 'room')}
                           disabled={!activeRoom || busy}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                         >
-                          <Download size={13} /> Export Room
+                          <Download size={13} /> Export Room PDF
                         </button>
                         <button
-                          onClick={() => void exportPdf('slot')}
+                          onClick={() => void exportPlan('word', 'room')}
+                          disabled={!activeRoom || busy}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100 disabled:opacity-50"
+                        >
+                          <FileText size={13} /> Export Room Word
+                        </button>
+                        <button
+                          onClick={() => void exportPlan('pdf', 'slot')}
                           disabled={busy}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                         >
-                          <Download size={13} /> Export Slot
+                          <Download size={13} /> Export Slot PDF
                         </button>
                         <button
-                          onClick={() => void exportPdf('session')}
+                          onClick={() => void exportPlan('word', 'slot')}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100 disabled:opacity-50"
+                        >
+                          <FileText size={13} /> Export Slot Word
+                        </button>
+                        <button
+                          onClick={() => void exportPlan('pdf', 'session')}
                           disabled={busy}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-950 disabled:opacity-50"
                         >
-                          <Download size={13} /> Export Session
+                          <Download size={13} /> Export Session PDF
+                        </button>
+                        <button
+                          onClick={() => void exportPlan('word', 'session')}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-900 bg-white px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-50 disabled:opacity-50"
+                        >
+                          <FileText size={13} /> Export Session Word
                         </button>
                       </div>
                     </div>

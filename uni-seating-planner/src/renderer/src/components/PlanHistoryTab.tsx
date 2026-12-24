@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  FileText,
   History,
   RefreshCw,
   Users
@@ -49,7 +50,7 @@ function PlanHistoryTab({ active, onOpenSchedule }: Props): React.JSX.Element {
   const [loadingSessions, setLoadingSessions] = useState(false)
   const [loadingVersions, setLoadingVersions] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const [exportingId, setExportingId] = useState<string | null>(null)
+  const [exportingKey, setExportingKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -135,28 +136,36 @@ function PlanHistoryTab({ active, onOpenSchedule }: Props): React.JSX.Element {
     setExpanded((prev) => ({ ...prev, [versionId]: !prev[versionId] }))
   }
 
-  async function exportVersion(version: SessionPlanVersionSummary): Promise<void> {
+  async function exportVersion(
+    version: SessionPlanVersionSummary,
+    format: 'pdf' | 'word'
+  ): Promise<void> {
     const detail = details[version.id]
     if (!detail || detail.allocations.length === 0) return
     const session = sessions.find((item) => item.id === version.sessionId)
     const stamp = String(version.generatedAt || new Date().toISOString())
       .replace(/[:.]/g, '-')
       .slice(0, 19)
-    const fileName = `seating-plan-${session?.title ?? 'session'}-${stamp}.pdf`.replace(
+    const ext = format === 'word' ? 'docx' : 'pdf'
+    const fileName = `seating-plan-${session?.title ?? 'session'}-${stamp}.${ext}`.replace(
       /[^\w.-]+/g,
       '_'
     )
-    setExportingId(version.id)
+    const key = `${version.id}:${format}`
+    setExportingKey(key)
     setError(null)
     setNotice(null)
     try {
-      const res = await window.phase2.plan.exportPdf(detail.allocations, fileName)
-      if (res.ok) setNotice('PDF exported.')
-      else if (!res.cancelled) setError(res.error ?? 'PDF export failed.')
+      const exportPlanApi =
+        format === 'word' ? window.phase2.plan.exportDocx : window.phase2.plan.exportPdf
+      const res = await exportPlanApi(detail.allocations, fileName)
+      if (res.ok) setNotice(format === 'word' ? 'Word exported.' : 'PDF exported.')
+      else if (!res.cancelled)
+        setError(res.error ?? (format === 'word' ? 'Word export failed.' : 'PDF export failed.'))
     } catch (err) {
       setError(errorMessage(err))
     } finally {
-      setExportingId(null)
+      setExportingKey(null)
     }
   }
 
@@ -364,12 +373,21 @@ function PlanHistoryTab({ active, onOpenSchedule }: Props): React.JSX.Element {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void exportVersion(version)}
-                            disabled={!detail || exportingId === version.id}
+                            onClick={() => void exportVersion(version, 'pdf')}
+                            disabled={!detail || exportingKey !== null}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Download size={14} />
-                            {exportingId === version.id ? 'Exporting...' : 'Export PDF'}
+                            {exportingKey === `${version.id}:pdf` ? 'Exporting...' : 'Export PDF'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void exportVersion(version, 'word')}
+                            disabled={!detail || exportingKey !== null}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-900 bg-white px-3 py-1.5 text-xs font-semibold text-blue-900 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <FileText size={14} />
+                            {exportingKey === `${version.id}:word` ? 'Exporting...' : 'Export Word'}
                           </button>
                         </div>
                       </div>
