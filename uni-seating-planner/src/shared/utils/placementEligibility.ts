@@ -37,6 +37,11 @@ export function ruleTargetKey(rule: Pick<PlacementRule, 'targetKind' | 'targetVa
   return `${rule.targetKind}:${rule.targetValue.trim().toLowerCase()}`
 }
 
+/** Open-room rules (`all:*`) grant permission; they never restrict students elsewhere. */
+export function isUniversalRuleKey(key: string): boolean {
+  return key.startsWith('all:')
+}
+
 export function ruleTargetLabel(key: string): string {
   if (key === 'combined') return 'Combined strict placement rules'
   if (key === 'unrestricted') return 'Students with no matching rule'
@@ -46,10 +51,12 @@ export function ruleTargetLabel(key: string): string {
   if (kind === 'batch') return `Batch ${value}`
   if (kind === 'program') return `Program ${value}`
   if (kind === 'class') return `Class ${value}`
+  if (kind === 'all') return 'All students'
   return value
 }
 
 export function identityMatchesRule(identity: RuleIdentity, rule: PlacementRule): boolean {
+  if (rule.targetKind === 'all') return true
   const value = rule.targetValue.trim().toLowerCase()
   if (!value) return false
   if (rule.targetKind === 'batch') {
@@ -271,11 +278,13 @@ export function validateStrictCapacity(input: StrictCapacityInput): StrictCapaci
   const allowed = (studentSig: string, seatSig: string): boolean => {
     const studentKeys = signatureKeys(studentSig)
     const seatKeys = signatureKeys(seatSig)
+    if (seatKeys.some(isUniversalRuleKey)) return true
     if (seatKeys.length > 0) {
-      if (studentKeys.length === 0) return false
       return seatKeys.some((key) => studentKeys.includes(key))
     }
-    return studentKeys.length === 0
+    // Seats not covered by any specific rule are open to students that do
+    // not match any specific rule. Universal open-room keys never restrict.
+    return !studentKeys.some((key) => !isUniversalRuleKey(key))
   }
 
   for (const studentSig of studentSignatures) {
@@ -301,6 +310,9 @@ export function validateStrictCapacity(input: StrictCapacityInput): StrictCapaci
   }
 
   for (const key of targetRoomIds.keys()) {
+    // Open-room rules in no-aisle rooms intentionally allow every student, so
+    // their raw target count is not a shortage signal (max-flow already checks it).
+    if (isUniversalRuleKey(key)) continue
     const students = studentsByTarget.get(key) ?? 0
     const seats = seatsByTarget.get(key)?.count ?? 0
     if (students > seats) {

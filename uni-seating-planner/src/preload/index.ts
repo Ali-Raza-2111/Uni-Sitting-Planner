@@ -51,7 +51,9 @@ const phase2: Phase2Api = {
     list: () => ipcRenderer.invoke('phase2:sessions:list'),
     create: (title) => ipcRenderer.invoke('phase2:sessions:create', title),
     rename: (id, title) => ipcRenderer.invoke('phase2:sessions:rename', id, title),
-    delete: (id) => ipcRenderer.invoke('phase2:sessions:delete', id)
+    delete: (id) => ipcRenderer.invoke('phase2:sessions:delete', id),
+    setRoomPriority: (id, roomIds) =>
+      ipcRenderer.invoke('phase2:sessions:setRoomPriority', id, roomIds)
   },
   slots: {
     list: (sessionId) => ipcRenderer.invoke('phase2:slots:list', sessionId),

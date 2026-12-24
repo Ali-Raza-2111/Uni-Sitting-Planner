@@ -220,12 +220,44 @@ function sanitizeAllocation(raw: unknown): SlotAllocation | null {
   }
 }
 
+function parseRoomPriority(value: unknown): string[] {
+  try {
+    const parsed = JSON.parse(text(value)) as unknown
+    if (!Array.isArray(parsed)) return []
+    return [...new Set(parsed.map((id) => text(id).trim()).filter(Boolean))]
+  } catch {
+    return []
+  }
+}
+
+/** Order the given room IDs by the session-level priority list, keeping unknown rooms afterwards. */
+export function orderRoomIdsBySessionPriority(
+  sessionId: string,
+  roomIds: string[],
+  priority?: string[]
+): string[] {
+  let order = priority
+  if (!order) {
+    const row = getDb()
+      .prepare('SELECT room_priority_json FROM exam_sessions WHERE id = ?')
+      .get(sessionId) as { room_priority_json?: unknown } | undefined
+    order = parseRoomPriority(row?.room_priority_json)
+  }
+  const priorityIndex = new Map(order.map((id, index) => [id, index]))
+  return [...roomIds].sort(
+    (a, b) =>
+      (priorityIndex.get(a) ?? Number.MAX_SAFE_INTEGER) -
+      (priorityIndex.get(b) ?? Number.MAX_SAFE_INTEGER)
+  )
+}
+
 function rowToSession(row: Record<string, unknown>): ExamSession {
   return {
     id: text(row.id),
     title: text(row.title),
     createdAt: text(row.created_at),
-    slotCount: Number(row.slot_count ?? 0)
+    slotCount: Number(row.slot_count ?? 0),
+    roomPriority: parseRoomPriority(row.room_priority_json)
   }
 }
 
@@ -270,6 +302,25 @@ export function renameSession(id: string, title: string): ExamSession[] {
 
 export function deleteSession(id: string): ExamSession[] {
   getDb().prepare('DELETE FROM exam_sessions WHERE id = ?').run(id)
+  return listSessions()
+}
+
+export function setSessionRoomPriority(id: string, roomIds: string[]): ExamSession[] {
+  const db = getDb()
+  const exists = db.prepare('SELECT id FROM exam_sessions WHERE id = ?').get(id)
+  if (!exists) throw new Error('Session not found.')
+  const knownRoomIds = new Set(getAllRooms().map((room) => room.id))
+  const clean = [
+    ...new Set(
+      (Array.isArray(roomIds) ? roomIds : [])
+        .map((roomId) => text(roomId).trim())
+        .filter((roomId) => roomId && knownRoomIds.has(roomId))
+    )
+  ]
+  db.prepare('UPDATE exam_sessions SET room_priority_json = ? WHERE id = ?').run(
+    JSON.stringify(clean),
+    id
+  )
   return listSessions()
 }
 
@@ -419,7 +470,8 @@ export function generateSlot(slotId: string): SlotAllocation {
   const academic = getAcademicData()
   const rooms = getAllRooms()
   const roomMap = new Map(rooms.map((room) => [room.id, room]))
-  const selectedRooms = config.roomIds
+  const orderedRoomIds = orderRoomIdsBySessionPriority(slot.sessionId, config.roomIds)
+  const selectedRooms = orderedRoomIds
     .map((id) => roomMap.get(id))
     .filter((room): room is NonNullable<typeof room> => Boolean(room))
   if (selectedRooms.length === 0) throw new Error('Select at least one room.')

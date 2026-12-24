@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, Search, Users, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, GripVertical, Search, Users, X } from 'lucide-react'
 import type {
   AcademicData,
   AddDropRecord,
@@ -45,7 +45,10 @@ interface Props {
   students: DbStudent[]
   addDrop: AddDropRecord[]
   busy: boolean
+  /** Session-level room fill priority (highest priority first). */
+  sessionRoomPriority: string[]
   onChange: (draft: SlotDraft) => void
+  onRoomPriorityChange: (roomIds: string[]) => void
   onSave: () => void
   onGenerate: () => void
   onCancel: () => void
@@ -62,7 +65,9 @@ export default function SlotEditor({
   students,
   addDrop,
   busy,
+  sessionRoomPriority,
   onChange,
+  onRoomPriorityChange,
   onSave,
   onGenerate,
   onCancel,
@@ -82,6 +87,8 @@ export default function SlotEditor({
   const [simpleRulesOpen, setSimpleRulesOpen] = useState(true)
   const [advancedRulesOpen, setAdvancedRulesOpen] = useState(false)
   const [roomsOpen, setRoomsOpen] = useState(draft.classes.length > 0)
+  const [draggedRoomId, setDraggedRoomId] = useState<string | null>(null)
+  const [dragOverRoomId, setDragOverRoomId] = useState<string | null>(null)
   const [blockingReport, setBlockingReport] = useState<StrictCapacityReport | null>(null)
   const rulesRef = useRef<HTMLDivElement | null>(null)
 
@@ -146,8 +153,14 @@ export default function SlotEditor({
       ),
     [academic.sections]
   )
-  const selectedRooms = useMemo(
-    () => rooms.filter((room) => draft.roomIds.includes(room.id)),
+  const selectedRooms = useMemo(() => {
+    const byId = new Map(rooms.map((room) => [room.id, room]))
+    return draft.roomIds
+      .map((id) => byId.get(id))
+      .filter((room): room is Room => Boolean(room))
+  }, [rooms, draft.roomIds])
+  const unselectedRooms = useMemo(
+    () => rooms.filter((room) => !draft.roomIds.includes(room.id)),
     [rooms, draft.roomIds]
   )
   const ruleRoom = useMemo(
@@ -432,13 +445,46 @@ export default function SlotEditor({
     })
   }
 
+  function applyRoomSelection(nextRoomIds: string[], reorder: boolean): void {
+    const known = new Set(rooms.map((room) => room.id))
+    let priority = sessionRoomPriority.filter((id) => known.has(id))
+    if (reorder) {
+      const selected = new Set(nextRoomIds)
+      priority = [...nextRoomIds, ...priority.filter((id) => !selected.has(id))]
+    } else {
+      const missing = nextRoomIds.filter((id) => !priority.includes(id))
+      priority = [...priority, ...missing]
+    }
+    const priorityIndex = new Map(priority.map((id, index) => [id, index]))
+    const ordered = [...nextRoomIds].sort(
+      (a, b) =>
+        (priorityIndex.get(a) ?? Number.MAX_SAFE_INTEGER) -
+        (priorityIndex.get(b) ?? Number.MAX_SAFE_INTEGER)
+    )
+    onChange({ ...draft, roomIds: ordered })
+    onRoomPriorityChange(priority)
+  }
+
   function toggleRoom(roomId: string): void {
-    onChange({
-      ...draft,
-      roomIds: draft.roomIds.includes(roomId)
-        ? draft.roomIds.filter((id) => id !== roomId)
-        : [...draft.roomIds, roomId]
-    })
+    if (draft.roomIds.includes(roomId)) {
+      applyRoomSelection(
+        draft.roomIds.filter((id) => id !== roomId),
+        false
+      )
+      return
+    }
+    applyRoomSelection([...draft.roomIds, roomId], false)
+  }
+
+  function moveSelectedRoom(sourceId: string, targetId: string): void {
+    if (sourceId === targetId) return
+    const from = draft.roomIds.indexOf(sourceId)
+    const to = draft.roomIds.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    const next = [...draft.roomIds]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    applyRoomSelection(next, true)
   }
 
   const saved = Boolean(draft.id)
@@ -916,32 +962,105 @@ export default function SlotEditor({
               />
             </button>
             {roomsOpen && (
-              <div className="max-h-[240px] space-y-1 overflow-auto p-2">
-                {rooms.map((room) => {
-                  const stats = calculateRoomStats(room)
-                  const selected = draft.roomIds.includes(room.id)
-                  return (
-                    <label
-                      key={room.id}
-                      className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 ${
-                        selected
-                          ? 'border-blue-900 bg-blue-50/50'
-                          : 'border-transparent hover:bg-slate-50'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        onChange={() => toggleRoom(room.id)}
-                        className="h-3.5 w-3.5 rounded border-slate-300"
-                      />
-                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">
-                        {room.name}
-                      </span>
-                      <span className="text-xs text-slate-500">{stats.totalCapacity} seats</span>
-                    </label>
-                  )
-                })}
+              <div className="max-h-[280px] space-y-1 overflow-auto p-2">
+                {selectedRooms.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                      Priority — drag to reorder
+                    </p>
+                    {selectedRooms.map((room, index) => {
+                      const stats = calculateRoomStats(room)
+                      const isDragging = draggedRoomId === room.id
+                      const isOver = dragOverRoomId === room.id && draggedRoomId !== room.id
+                      return (
+                        <div
+                          key={room.id}
+                          draggable
+                          onDragStart={(event) => {
+                            setDraggedRoomId(room.id)
+                            event.dataTransfer.effectAllowed = 'move'
+                            event.dataTransfer.setData('text/plain', room.id)
+                          }}
+                          onDragOver={(event) => {
+                            event.preventDefault()
+                            event.dataTransfer.dropEffect = 'move'
+                            setDragOverRoomId(room.id)
+                          }}
+                          onDrop={(event) => {
+                            event.preventDefault()
+                            const source =
+                              draggedRoomId || event.dataTransfer.getData('text/plain')
+                            if (source) moveSelectedRoom(source, room.id)
+                            setDraggedRoomId(null)
+                            setDragOverRoomId(null)
+                          }}
+                          onDragEnd={() => {
+                            setDraggedRoomId(null)
+                            setDragOverRoomId(null)
+                          }}
+                          className={`flex items-center gap-2 rounded-lg border px-2 py-2 ${
+                            isOver
+                              ? 'border-blue-900 bg-blue-100'
+                              : 'border-blue-900 bg-blue-50/50'
+                          } ${isDragging ? 'opacity-50' : ''}`}
+                        >
+                          <GripVertical
+                            size={14}
+                            className="shrink-0 cursor-grab text-slate-400"
+                          />
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-900 text-[11px] font-semibold text-white">
+                            {index + 1}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">
+                            {room.name}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {stats.totalCapacity} seats
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleRoom(room.id)}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                            aria-label={`Remove ${room.name}`}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+                {unselectedRooms.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    {selectedRooms.length > 0 && (
+                      <p className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                        Add rooms
+                      </p>
+                    )}
+                    {unselectedRooms.map((room) => {
+                      const stats = calculateRoomStats(room)
+                      return (
+                        <label
+                          key={room.id}
+                          className="flex cursor-pointer items-center gap-3 rounded-lg border border-transparent px-3 py-2 hover:bg-slate-50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={false}
+                            onChange={() => toggleRoom(room.id)}
+                            className="h-3.5 w-3.5 rounded border-slate-300"
+                          />
+                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">
+                            {room.name}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {stats.totalCapacity} seats
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
                 {rooms.length === 0 && (
                   <p className="px-3 py-6 text-center text-xs text-slate-500">
                     No rooms saved. Add rooms first.

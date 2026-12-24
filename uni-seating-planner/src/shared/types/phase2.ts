@@ -112,7 +112,7 @@ export interface SlotClassConfig {
   paperGroup: number
 }
 
-export type PlacementTargetKind = 'batch' | 'program' | 'class'
+export type PlacementTargetKind = 'batch' | 'program' | 'class' | 'all'
 export type PlacementPosition = 'side' | 'center' | 'whole'
 export type PlacementScopeType = 'room' | 'section'
 export type BatchSeatArea = 'side' | 'center'
@@ -156,6 +156,8 @@ export interface ExamSession {
   title: string
   createdAt: string
   slotCount: number
+  /** Session-level room fill priority (highest priority first). */
+  roomPriority: string[]
 }
 
 export interface ExamSlot {
@@ -395,6 +397,7 @@ export interface Phase2Api {
     create: (title: string) => Promise<ExamSession[]>
     rename: (id: string, title: string) => Promise<ExamSession[]>
     delete: (id: string) => Promise<ExamSession[]>
+    setRoomPriority: (id: string, roomIds: string[]) => Promise<ExamSession[]>
   }
   slots: {
     list: (sessionId: string) => Promise<ExamSlot[]>

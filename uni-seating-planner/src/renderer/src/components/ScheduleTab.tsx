@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CalendarDays,
@@ -115,6 +115,39 @@ function ScheduleTab({
   const [searching, setSearching] = useState(false)
   const [results, setResults] = useState<SearchResults | null>(null)
   const [highlightRegNo, setHighlightRegNo] = useState<string | null>(null)
+  const prioritySaveRef = useRef<Promise<void>>(Promise.resolve())
+
+  const selectedSession = useMemo(
+    () => sessions.find((item) => item.id === selectedSessionId) ?? null,
+    [sessions, selectedSessionId]
+  )
+
+  function updateSessionRoomPriority(roomIds: string[]): void {
+    if (!selectedSessionId) return
+    const sessionId = selectedSessionId
+    setSessions((prev) =>
+      prev.map((item) =>
+        item.id === sessionId ? { ...item, roomPriority: roomIds } : item
+      )
+    )
+    prioritySaveRef.current = prioritySaveRef.current.then(async () => {
+      try {
+        const list = await window.phase2.sessions.setRoomPriority(sessionId, roomIds)
+        const updated = list.find((item) => item.id === sessionId)
+        if (updated) {
+          setSessions((prev) =>
+            prev.map((item) =>
+              item.id === sessionId
+                ? { ...item, roomPriority: updated.roomPriority }
+                : item
+            )
+          )
+        }
+      } catch (err) {
+        setError(errorMessage(err))
+      }
+    })
+  }
 
   async function refreshSessions(): Promise<void> {
     try {
@@ -308,12 +341,31 @@ function ScheduleTab({
     }
   }
 
+  function orderBySessionPriority(roomIds: string[], priority: string[]): string[] {
+    const known = new Set(rooms.map((room) => room.id))
+    const cleanPriority = priority.filter((id) => known.has(id))
+    const validIds = [...new Set(roomIds.filter((id) => known.has(id)))]
+    const priorityIndex = new Map(cleanPriority.map((id, index) => [id, index]))
+    return validIds
+      .map((id, index) => ({ id, index }))
+      .sort(
+        (a, b) =>
+          (priorityIndex.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+            (priorityIndex.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+          a.index - b.index
+      )
+      .map((entry) => entry.id)
+  }
+
   function newSlot(): void {
     setDraft({
       examDate: selectedSlot?.examDate ?? todayIso(),
       timeSlot: '',
       classes: [],
-      roomIds: [],
+      roomIds: orderBySessionPriority(
+        selectedSession?.roomPriority ?? [],
+        selectedSession?.roomPriority ?? []
+      ),
       placementRules: undefined,
       batchSeatRules: undefined
     })
@@ -327,7 +379,10 @@ function ScheduleTab({
       examDate: slot.examDate,
       timeSlot: slot.timeSlot,
       classes: slot.config.classes.map((cls) => ({ ...cls })),
-      roomIds: [...slot.config.roomIds],
+      roomIds: orderBySessionPriority(
+        slot.config.roomIds,
+        selectedSession?.roomPriority ?? []
+      ),
       placementRules: slot.config.placementRules
         ? slot.config.placementRules.map((r) => ({ ...r }))
         : undefined,
@@ -858,7 +913,9 @@ function ScheduleTab({
               students={students}
               addDrop={addDrop}
               busy={busy}
+              sessionRoomPriority={selectedSession?.roomPriority ?? []}
               onChange={setDraft}
+              onRoomPriorityChange={updateSessionRoomPriority}
               onSave={() => void saveDraft(false)}
               onGenerate={() => void saveDraft(true)}
               onCancel={() => setDraft(null)}

@@ -42,7 +42,8 @@ import {
   regenerateSlotRoom,
   renameSession,
   saveSlot,
-  setSeatActive
+  setSeatActive,
+  setSessionRoomPriority
 } from './db/sessionRepo'
 import { searchSession } from './db/searchRepo'
 import type {
@@ -194,6 +195,10 @@ export function registerIpc(): void {
     renameSession(id, title)
   )
   ipcMain.handle('phase2:sessions:delete', async (_event, id: string) => deleteSession(id))
+  ipcMain.handle(
+    'phase2:sessions:setRoomPriority',
+    async (_event, id: string, roomIds: string[]) => setSessionRoomPriority(id, roomIds)
+  )
   ipcMain.handle('phase2:slots:list', async (_event, sessionId: string) => listSlots(sessionId))
   ipcMain.handle('phase2:slots:save', async (_event, input: SlotInput) => saveSlot(input))
   ipcMain.handle('phase2:slots:delete', async (_event, id: string) => deleteSlot(id))

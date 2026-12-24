@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 CREATE TABLE IF NOT EXISTS exam_sessions (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
+  room_priority_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL
 );
 
@@ -270,6 +271,15 @@ function migrateRoomDynamicAisles(database: DatabaseSync): void {
     .run()
 }
 
+function migrateSessionRoomPriority(database: DatabaseSync): void {
+  const columns = tableColumns(database, 'exam_sessions')
+  if (!columns.has('room_priority_json')) {
+    database.exec(
+      `ALTER TABLE exam_sessions ADD COLUMN room_priority_json TEXT NOT NULL DEFAULT '[]'`
+    )
+  }
+}
+
 function migrateRosterSchema(database: DatabaseSync): void {
   // Remove legacy add/drop alias table (aliases removed — mapping is direct only).
   database.exec('DROP TABLE IF EXISTS add_drop_aliases')
@@ -345,6 +355,7 @@ export async function initDatabase(): Promise<DatabaseSync> {
     opening = new DatabaseSync(dbPath)
     db = opening
     opening.exec(SCHEMA)
+    migrateSessionRoomPriority(opening)
     migrateRosterSchema(opening)
     await migratePhase1Rooms(opening)
     migrateRoomDynamicAisles(opening)
