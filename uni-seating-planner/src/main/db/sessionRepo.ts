@@ -24,7 +24,7 @@ import {
   allocateRoomOnly,
   allocateSlot,
   regenerateRoomColumnAllocation,
-  resolveUniqueSlotRoster
+  resolveSlotEnrollment
 } from '../../shared/utils/phase2'
 import { normalizeRoom } from '../../shared/utils/seatGenerator'
 
@@ -129,6 +129,17 @@ function sanitizeConfig(raw: unknown): SlotConfig {
   if (hasRules) config.placementRules = placementRules
   if (hasBatchRules) config.batchSeatRules = batchSeatRules
   if (hasRules || hasBatchRules) config.placementRulesVersion = 2
+  const rawChoices = (value as { studentClassChoices?: unknown }).studentClassChoices
+  if (rawChoices && typeof rawChoices === 'object' && !Array.isArray(rawChoices)) {
+    const choices: Record<string, string> = {}
+    for (const [rawKey, rawValue] of Object.entries(rawChoices)) {
+      const sectionId = String(rawValue ?? '').trim()
+      if (!rawKey || !sectionId) continue
+      if (!classes.some((cls) => cls.sectionId === sectionId)) continue
+      choices[rawKey.trim().toLowerCase()] = sectionId
+    }
+    if (Object.keys(choices).length > 0) config.studentClassChoices = choices
+  }
   return config
 }
 
@@ -478,13 +489,26 @@ export function generateSlot(slotId: string): SlotAllocation {
 
   const students = listStudents()
   const addDrop = listAddDrop()
-  const { roster: uniqueRoster, duplicateCount } = resolveUniqueSlotRoster(
+  const enrollment = resolveSlotEnrollment(
     config,
     students,
     addDrop,
     academic.sections,
     academic.programs
   )
+  if (enrollment.unresolved.length > 0) {
+    const regs = enrollment.unresolved
+      .slice(0, 5)
+      .map((conflict) => conflict.regNo)
+      .join(', ')
+    throw new Error(
+      `${enrollment.unresolved.length} student(s) appear in more than one class in this slot` +
+        ` (${regs}${enrollment.unresolved.length > 5 ? '…' : ''}). ` +
+        'Open the slot and resolve which exam each student will sit before generating seating.'
+    )
+  }
+  const uniqueRoster = enrollment.uniqueRoster
+  const duplicateCount = enrollment.duplicateCount
   if (uniqueRoster.length === 0) throw new Error('No students found for this slot.')
 
   const rosterRevision = getRosterRevision()

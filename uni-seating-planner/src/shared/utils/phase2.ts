@@ -13,7 +13,9 @@ import type {
   SeatColumnKey,
   SlotAllocation,
   SlotClassConfig,
-  SlotConfig
+  SlotConfig,
+  SlotEnrollment,
+  StudentClassConflict
 } from '../types/phase2'
 import { normalizeClassLabel, resolveClassSection } from './classMatch'
 import {
@@ -238,9 +240,121 @@ export function resolveSlotRoster(
   sections: AcademicSection[],
   programs: Program[]
 ): RosterStudent[] {
-  return config.classes.flatMap((cls) =>
-    resolveClassRoster(cls, students, addDrop, sections, programs)
-  )
+  return resolveSlotEnrollment(config, students, addDrop, sections, programs).uniqueRoster
+}
+
+export interface SlotEnrollmentResult extends SlotEnrollment {}
+
+/**
+ * Resolve the effective rosters for a slot:
+ *
+ * 1. Each class roster is built from home-section students plus matching
+ *    add/drop ADD records (minus DROP records).
+ * 2. When the same registration number appears in more than one selected
+ *    class, the slot's saved `studentClassChoices` picks the single exam the
+ *    student will sit. Any student with no valid choice is reported as an
+ *    unresolved conflict.
+ * 3. The returned unique roster is deduplicated by registration number and is
+ *    what seating generation must use.
+ */
+export function resolveSlotEnrollment(
+  config: SlotConfig,
+  students: DbStudent[],
+  addDrop: AddDropRecord[],
+  sections: AcademicSection[],
+  programs: Program[]
+): SlotEnrollment {
+  const choices = config.studentClassChoices ?? {}
+  const rostersBySectionId: Record<string, RosterStudent[]> = {}
+  const rawBySectionId: Record<string, RosterStudent[]> = {}
+  const namesByReg = new Map<string, string>()
+
+  for (const cls of config.classes) {
+    const roster = resolveClassRoster(cls, students, addDrop, sections, programs)
+    rawBySectionId[cls.sectionId] = roster
+    rostersBySectionId[cls.sectionId] = []
+  }
+
+  // Group every (student, class) appearance by normalized regNo.
+  const appearances = new Map<
+    string,
+    Array<{ cls: SlotClassConfig; student: RosterStudent }>
+  >()
+  for (const cls of config.classes) {
+    for (const student of rawBySectionId[cls.sectionId] ?? []) {
+      const key = normalizeReg(student.regNo)
+      if (!key) continue
+      if (!namesByReg.has(key)) namesByReg.set(key, student.name)
+      const list = appearances.get(key) ?? []
+      list.push({ cls, student })
+      appearances.set(key, list)
+    }
+  }
+
+  const conflicts: StudentClassConflict[] = []
+  const unresolved: StudentClassConflict[] = []
+
+  for (const [key, entries] of appearances) {
+    if (entries.length > 1) {
+      const sectionIds = new Set(entries.map((entry) => entry.cls.sectionId))
+      const saved = choices[key]
+      const validChoice =
+        saved && entries.some((entry) => entry.cls.sectionId === saved) ? saved : null
+
+      const conflict: StudentClassConflict = {
+        regNo: entries[0].student.regNo,
+        normalizedRegNo: key,
+        studentName: namesByReg.get(key) ?? entries[0].student.name,
+        options: entries.map((entry) => ({
+          sectionId: entry.cls.sectionId,
+          classLabel: entry.cls.classLabel,
+          subjectName: entry.cls.subjectName,
+          courseCode: entry.cls.courseCode,
+          paperGroup: entry.cls.paperGroup,
+          batchCode: entry.student.batchCode,
+          isHomeSection: entry.student.sectionId === entry.cls.sectionId && !entry.student.isRepeatAdd,
+          viaAddDrop: entry.student.isRepeatAdd
+        })),
+        chosenSectionId: validChoice
+      }
+      conflicts.push(conflict)
+      if (!validChoice) unresolved.push(conflict)
+
+      // Apply the choice: only the chosen class keeps the student.
+      for (const entry of entries) {
+        if (validChoice && entry.cls.sectionId === validChoice) {
+          rostersBySectionId[entry.cls.sectionId].push(entry.student)
+        }
+      }
+      // Note: home-section duplicates across two *identical* section ids cannot happen
+      // because sections are unique per slot config.
+      if (sectionIds.size !== new Set(entries.map((e) => e.cls.sectionId)).size) {
+        // Defensive: identical sectionId twice should not occur; fall through.
+      }
+      continue
+    }
+
+    // Single appearance: keep as is.
+    const entry = entries[0]
+    rostersBySectionId[entry.cls.sectionId].push(entry.student)
+  }
+
+  const seen = new Set<string>()
+  const uniqueRoster: RosterStudent[] = []
+  let duplicateCount = 0
+  for (const cls of config.classes) {
+    for (const student of rostersBySectionId[cls.sectionId] ?? []) {
+      const key = normalizeReg(student.regNo)
+      if (!key || seen.has(key)) {
+        duplicateCount++
+        continue
+      }
+      seen.add(key)
+      uniqueRoster.push(student)
+    }
+  }
+
+  return { rostersBySectionId, uniqueRoster, conflicts, unresolved, duplicateCount }
 }
 
 export function resolveUniqueSlotRoster(
@@ -250,20 +364,8 @@ export function resolveUniqueSlotRoster(
   sections: AcademicSection[],
   programs: Program[]
 ): { roster: RosterStudent[]; duplicateCount: number } {
-  const raw = resolveSlotRoster(config, students, addDrop, sections, programs)
-  const seen = new Set<string>()
-  const roster: RosterStudent[] = []
-  let duplicateCount = 0
-  for (const student of raw) {
-    const key = student.regNo.trim().toLowerCase()
-    if (!key || seen.has(key)) {
-      duplicateCount++
-      continue
-    }
-    seen.add(key)
-    roster.push(student)
-  }
-  return { roster, duplicateCount }
+  const enrollment = resolveSlotEnrollment(config, students, addDrop, sections, programs)
+  return { roster: enrollment.uniqueRoster, duplicateCount: enrollment.duplicateCount }
 }
 
 interface Queue {

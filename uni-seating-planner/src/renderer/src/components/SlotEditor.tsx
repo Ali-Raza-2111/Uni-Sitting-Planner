@@ -1,5 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, GripVertical, Search, Users, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  GripVertical,
+  Search,
+  Users,
+  X
+} from 'lucide-react'
 import type {
   AcademicData,
   AddDropRecord,
@@ -7,15 +15,15 @@ import type {
   BatchSeatRule,
   DbStudent,
   PlacementRule,
-  SlotClassConfig
+  SlotClassConfig,
+  StudentClassConflict
 } from '@shared/types/phase2'
 import type { Room } from '@shared/types/room'
 import { calculateRoomStats } from '@shared/utils/seatGenerator'
 import { normalizeClassLabel } from '@shared/utils/classMatch'
 import {
   checkSlotCapacity,
-  resolveClassRoster,
-  resolveUniqueSlotRoster,
+  resolveSlotEnrollment,
   roomCapacity
 } from '@shared/utils/phase2'
 import {
@@ -36,6 +44,8 @@ export interface SlotDraft {
   placementRules?: PlacementRule[]
   /** Simple global batch rules applied to all selected rooms and sittings. */
   batchSeatRules?: BatchSeatRule[]
+  /** Slot-level resolution: normalized regNo -> chosen sectionId. */
+  studentClassChoices?: Record<string, string>
 }
 
 interface Props {
@@ -90,6 +100,8 @@ export default function SlotEditor({
   const [draggedRoomId, setDraggedRoomId] = useState<string | null>(null)
   const [dragOverRoomId, setDragOverRoomId] = useState<string | null>(null)
   const [blockingReport, setBlockingReport] = useState<StrictCapacityReport | null>(null)
+  const [conflictModalOpen, setConflictModalOpen] = useState(false)
+  const [conflictSelection, setConflictSelection] = useState<Record<string, string>>({})
   const rulesRef = useRef<HTMLDivElement | null>(null)
 
   const sectionRows = useMemo(() => {
@@ -112,20 +124,32 @@ export default function SlotEditor({
       })
   }, [academic, query])
 
-  const counts = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const cls of draft.classes) {
-      const roster = resolveClassRoster(
-        cls,
+  // Effective slot enrollment with per-student class choices applied.
+  const enrollment = useMemo(
+    () =>
+      resolveSlotEnrollment(
+        {
+          classes: draft.classes,
+          roomIds: draft.roomIds,
+          ...(draft.studentClassChoices !== undefined
+            ? { studentClassChoices: draft.studentClassChoices }
+            : {})
+        },
         students,
         addDrop,
         academic.sections,
         academic.programs
-      )
-      map.set(cls.sectionId, roster.length)
+      ),
+    [draft.classes, draft.roomIds, draft.studentClassChoices, students, addDrop, academic]
+  )
+
+  const counts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const cls of draft.classes) {
+      map.set(cls.sectionId, enrollment.rostersBySectionId[cls.sectionId]?.length ?? 0)
     }
     return map
-  }, [draft.classes, students, addDrop, academic])
+  }, [draft.classes, enrollment])
 
   const rosterCount = useMemo(
     () => draft.classes.reduce((sum, cls) => sum + (counts.get(cls.sectionId) ?? 0), 0),
@@ -195,24 +219,15 @@ export default function SlotEditor({
         ).length
   const batchCodes = useMemo(() => {
     const codes = new Set<string>()
-    for (const cls of draft.classes) {
-      const roster = resolveClassRoster(
-        cls,
-        students,
-        addDrop,
-        academic.sections,
-        academic.programs
-      )
-      for (const student of roster) {
-        const code = String(student.batchCode ?? '').trim().toLowerCase()
-        if (!code) continue
-        codes.add(code)
-        const prefix = code.split('-')[0]
-        if (prefix) codes.add(prefix)
-      }
+    for (const student of enrollment.uniqueRoster) {
+      const code = String(student.batchCode ?? '').trim().toLowerCase()
+      if (!code) continue
+      codes.add(code)
+      const prefix = code.split('-')[0]
+      if (prefix) codes.add(prefix)
     }
     return [...codes]
-  }, [draft.classes, students, addDrop, academic.sections, academic.programs])
+  }, [enrollment])
   const batchRuleOptions = useMemo(() => {
     const codes = new Set(batchOptions)
     for (const code of batchCodes) {
@@ -311,27 +326,26 @@ export default function SlotEditor({
     })
   }
 
-  const duplicateRegs = useMemo(() => {
-    const seen = new Map<string, number>()
-    for (const cls of draft.classes) {
-      const roster = resolveClassRoster(
-        cls,
-        students,
-        addDrop,
-        academic.sections,
-        academic.programs
-      )
-      for (const student of roster) {
-        const key = student.regNo.trim().toLowerCase()
-        if (!key) continue
-        seen.set(key, (seen.get(key) ?? 0) + 1)
-      }
+  const conflicts = enrollment.conflicts
+  const unresolvedConflicts = enrollment.unresolved
+
+  function applyConflictChoices(next: Record<string, string>): void {
+    onChange({ ...draft, studentClassChoices: { ...draft.studentClassChoices, ...next } })
+  }
+
+  function openConflictModal(): void {
+    const initial: Record<string, string> = {}
+    for (const conflict of conflicts) {
+      if (conflict.chosenSectionId) initial[conflict.normalizedRegNo] = conflict.chosenSectionId
     }
-    return [...seen.entries()]
-      .filter(([, count]) => count > 1)
-      .map(([regNo]) => regNo)
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  }, [draft.classes, students, addDrop, academic])
+    setConflictSelection(initial)
+    setConflictModalOpen(true)
+  }
+
+  function confirmConflictChoices(): void {
+    applyConflictChoices(conflictSelection)
+    setConflictModalOpen(false)
+  }
 
   const capacity = useMemo(() => roomCapacity(selectedRooms), [selectedRooms])
   const shortfall = Math.max(0, rosterCount - capacity)
@@ -340,18 +354,7 @@ export default function SlotEditor({
     if (draft.classes.length === 0 || selectedRooms.length === 0) {
       return { report: null as StrictCapacityReport | null, rosterCount: 0 }
     }
-    const { roster } = resolveUniqueSlotRoster(
-      {
-        classes: draft.classes,
-        roomIds: draft.roomIds,
-        placementRules: draft.placementRules,
-        batchSeatRules: draft.batchSeatRules
-      },
-      students,
-      addDrop,
-      academic.sections,
-      academic.programs
-    )
+    const roster = enrollment.uniqueRoster
     const report = checkSlotCapacity(
       selectedRooms.map((room) => normalizeRoom(room)),
       roster,
@@ -359,10 +362,16 @@ export default function SlotEditor({
       draft.batchSeatRules
     ).report
     return { report, rosterCount: roster.length }
-  }, [draft, selectedRooms, students, addDrop, academic.sections, academic.programs])
+  }, [draft.classes, draft.placementRules, draft.batchSeatRules, enrollment, selectedRooms])
 
   const strictReport = strictValidation.report
-  const capacityOk = draft.classes.length > 0 && selectedRooms.length > 0 && shortfall === 0 && (strictReport?.valid ?? false)
+  const hasUnresolvedConflicts = unresolvedConflicts.length > 0
+  const capacityOk =
+    draft.classes.length > 0 &&
+    selectedRooms.length > 0 &&
+    shortfall === 0 &&
+    !hasUnresolvedConflicts &&
+    (strictReport?.valid ?? false)
 
   const activeBlockingReport =
     blockingReport && strictReport && !strictReport.valid ? strictReport : null
@@ -519,7 +528,13 @@ export default function SlotEditor({
               Cancel
             </button>
             <button
-              onClick={onSave}
+              onClick={() => {
+                if (hasUnresolvedConflicts) {
+                  openConflictModal()
+                  return
+                }
+                onSave()
+              }}
               disabled={busy}
               className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-900 disabled:opacity-60"
             >
@@ -529,6 +544,10 @@ export default function SlotEditor({
               onClick={() => {
                 if (draft.classes.length === 0 || draft.roomIds.length === 0) {
                   onGenerate()
+                  return
+                }
+                if (hasUnresolvedConflicts) {
+                  openConflictModal()
                   return
                 }
                 const report = strictValidation.report
@@ -1096,11 +1115,13 @@ export default function SlotEditor({
                 ? 'Select classes first.'
                 : selectedRooms.length === 0
                   ? 'Select rooms first.'
-                  : strictReport && !strictReport.valid
-                    ? `Generation blocked: ${strictReport.unseated} student(s) cannot be seated under strict rules.`
-                    : shortfall > 0
-                      ? `Capacity shortfall: ${shortfall} more seats needed.`
-                      : 'Capacity fulfilled.'}
+                  : hasUnresolvedConflicts
+                    ? `${unresolvedConflicts.length} student(s) appear in more than one class — resolve which exam each will sit.`
+                    : strictReport && !strictReport.valid
+                      ? `Generation blocked: ${strictReport.unseated} student(s) cannot be seated under strict rules.`
+                      : shortfall > 0
+                        ? `Capacity shortfall: ${shortfall} more seats needed.`
+                        : 'Capacity fulfilled.'}
             </p>
             {strictReport && !strictReport.valid && (
               <div className="mt-2 space-y-1">
@@ -1123,11 +1144,48 @@ export default function SlotEditor({
                 ))}
               </div>
             )}
-            {duplicateRegs.length > 0 && (
-              <div className="mt-3 rounded-md border border-amber-200 bg-white px-2.5 py-2 text-xs text-amber-800">
-                <span className="font-semibold">{duplicateRegs.length} student(s)</span> appear in
-                more than one class in this slot: {duplicateRegs.slice(0, 5).join(', ')}
-                {duplicateRegs.length > 5 ? '…' : ''}
+            {conflicts.length > 0 && (
+              <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p>
+                    <span className="font-semibold">
+                      {unresolvedConflicts.length > 0
+                        ? `${unresolvedConflicts.length} student(s)`
+                        : `${conflicts.length} student(s)`}
+                    </span>{' '}
+                    appear in more than one class in this slot
+                    {unresolvedConflicts.length === 0 && ' — all resolved.'}
+                    {unresolvedConflicts.length > 0 && (
+                      <span className="font-medium">. Select which exam each will sit.</span>
+                    )}
+                  </p>
+                  <span className="flex gap-2">
+                    {unresolvedConflicts.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={openConflictModal}
+                        className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        Edit choices
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={openConflictModal}
+                      className="rounded-md bg-blue-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-950"
+                    >
+                      {unresolvedConflicts.length > 0
+                        ? `Resolve ${unresolvedConflicts.length === 1 ? 'Student' : 'Students'} (${unresolvedConflicts.length})`
+                        : `View ${conflicts.length === 1 ? 'Student' : `Students`} (${conflicts.length})`}
+                    </button>
+                  </span>
+                </div>
+                {unresolvedConflicts.length > 0 && (
+                  <p className="mt-1 text-[11px] text-amber-800">
+                    Unresolved: {unresolvedConflicts.map((c) => c.regNo).slice(0, 5).join(', ')}
+                    {unresolvedConflicts.length > 5 ? '…' : ''}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -1200,6 +1258,145 @@ export default function SlotEditor({
           </div>
         </div>
       )}
+
+      {conflictModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Resolve student class conflicts"
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Resolve student class conflicts
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  These students appear in more than one selected class. A student cannot sit two
+                  exams in the same slot — pick the single exam each will take.
+                </p>
+              </div>
+              <button
+                onClick={() => setConflictModalOpen(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              {conflicts.map((conflict) => (
+                <ConflictRow
+                  key={conflict.normalizedRegNo}
+                  conflict={conflict}
+                  selected={conflictSelection[conflict.normalizedRegNo] ?? ''}
+                  onSelect={(sectionId) =>
+                    setConflictSelection((prev) => ({
+                      ...prev,
+                      [conflict.normalizedRegNo]: sectionId
+                    }))
+                  }
+                />
+              ))}
+              {conflicts.length === 0 && (
+                <p className="py-6 text-center text-sm text-slate-500">
+                  No conflicts remaining.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-4">
+              <p className="text-xs text-slate-500">
+                {(() => {
+                  const picked = conflicts.filter(
+                    (c) => (conflictSelection[c.normalizedRegNo] ?? '') !== ''
+                  ).length
+                  return picked === conflicts.length
+                    ? 'All students have a selected exam.'
+                    : `${picked}/${conflicts.length} students resolved — select an exam for each.`
+                })()}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setConflictModalOpen(false)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={confirmConflictChoices}
+                  disabled={
+                    conflicts.some((c) => (conflictSelection[c.normalizedRegNo] ?? '') === '')
+                  }
+                  className="rounded-lg bg-blue-900 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-950 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Apply Choices
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ConflictRow({
+  conflict,
+  selected,
+  onSelect
+}: {
+  conflict: StudentClassConflict
+  selected: string
+  onSelect: (sectionId: string) => void
+}): React.JSX.Element {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+      <p className="text-sm font-semibold text-slate-900">
+        {conflict.regNo}
+        <span className="ml-2 font-normal text-slate-600">{conflict.studentName}</span>
+      </p>
+      <p className="mt-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+        Choose which exam this student will sit
+      </p>
+      <div className="mt-2 space-y-1.5">
+        {conflict.options.map((option) => (
+          <label
+            key={option.sectionId}
+            className={`flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2 transition ${
+              selected === option.sectionId
+                ? 'border-blue-900 bg-blue-50'
+                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <input
+              type="radio"
+              name={`conflict-${conflict.normalizedRegNo}`}
+              checked={selected === option.sectionId}
+              onChange={() => onSelect(option.sectionId)}
+              className="mt-1 h-3.5 w-3.5 accent-blue-900"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-slate-900">
+                {option.classLabel} — {option.subjectName}
+                {option.courseCode ? (
+                  <span className="ml-1 font-mono text-[11px] text-slate-500">
+                    ({option.courseCode})
+                  </span>
+                ) : null}
+              </span>
+              <span className="mt-0.5 block text-xs text-slate-600">
+                Paper Group {option.paperGroup} · Batch {option.batchCode || '-'} ·{' '}
+                {option.isHomeSection
+                  ? 'Home class'
+                  : option.viaAddDrop
+                    ? 'Added via Add/Drop'
+                    : 'Enrolled'}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
     </div>
   )
 }

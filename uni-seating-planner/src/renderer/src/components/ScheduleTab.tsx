@@ -367,7 +367,8 @@ function ScheduleTab({
         selectedSession?.roomPriority ?? []
       ),
       placementRules: undefined,
-      batchSeatRules: undefined
+      batchSeatRules: undefined,
+      studentClassChoices: undefined
     })
     setError(null)
     setNotice(null)
@@ -388,6 +389,9 @@ function ScheduleTab({
         : undefined,
       batchSeatRules: slot.config.batchSeatRules
         ? slot.config.batchSeatRules.map((r) => ({ ...r }))
+        : undefined,
+      studentClassChoices: slot.config.studentClassChoices
+        ? { ...slot.config.studentClassChoices }
         : undefined
     })
     setSelectedSlotId(slot.id)
@@ -415,7 +419,10 @@ function ScheduleTab({
           classes: draft.classes,
           roomIds: draft.roomIds,
           ...(draft.placementRules !== undefined ? { placementRules: draft.placementRules } : {}),
-          ...(draft.batchSeatRules !== undefined ? { batchSeatRules: draft.batchSeatRules } : {})
+          ...(draft.batchSeatRules !== undefined ? { batchSeatRules: draft.batchSeatRules } : {}),
+          ...(draft.studentClassChoices !== undefined
+            ? { studentClassChoices: draft.studentClassChoices }
+            : {})
         }
       })
       setSlots(saved.slots)
@@ -454,6 +461,7 @@ function ScheduleTab({
     roomIds: string[]
     placementRules?: PlacementRule[]
     batchSeatRules?: BatchSeatRule[]
+    studentClassChoices?: Record<string, string>
   }): StrictCapacityReport | null {
     const roomMap = new Map(rooms.map((room) => [room.id, normalizeRoom(room)]))
     const selectedRooms = config.roomIds
@@ -465,7 +473,10 @@ function ScheduleTab({
         classes: config.classes,
         roomIds: config.roomIds,
         placementRules: config.placementRules,
-        batchSeatRules: config.batchSeatRules
+        batchSeatRules: config.batchSeatRules,
+        ...(config.studentClassChoices !== undefined
+          ? { studentClassChoices: config.studentClassChoices }
+          : {})
       },
       students,
       addDrop,

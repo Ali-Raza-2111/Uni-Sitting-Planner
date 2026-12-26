@@ -147,8 +147,51 @@ export interface SlotConfig {
   placementRules?: PlacementRule[]
   /** Simplified all-room batch rules (strict). */
   batchSeatRules?: BatchSeatRule[]
+  /**
+   * Slot-level resolution for students appearing in more than one selected
+   * class. Maps normalized registration number -> chosen sectionId. The same
+   * student cannot sit two exams in one slot, so the user must pick one class.
+   */
+  studentClassChoices?: Record<string, string>
   /** Marks configs saved with the configurable rules format (v2). */
   placementRulesVersion?: number
+}
+
+/** One class a conflicted student appears in, with the details needed to pick which exam they sit. */
+export interface StudentConflictOption {
+  sectionId: string
+  classLabel: string
+  subjectName: string
+  courseCode: string
+  paperGroup: number
+  batchCode: string
+  /** True when this class is the student's home section. */
+  isHomeSection: boolean
+  /** True when the student is in this class through an add/drop ADD record. */
+  viaAddDrop: boolean
+}
+
+/** A student that appears in more than one selected class in a slot. */
+export interface StudentClassConflict {
+  regNo: string
+  /** Normalized registration number (lookup key for studentClassChoices). */
+  normalizedRegNo: string
+  studentName: string
+  options: StudentConflictOption[]
+  /** Valid saved choice for this student, if any. */
+  chosenSectionId: string | null
+}
+
+/** Slot rosters after add/drop records and per-student class choices are applied. */
+export interface SlotEnrollment {
+  /** Effective roster per class sectionId (choices applied). */
+  rostersBySectionId: Record<string, RosterStudent[]>
+  /** Deduplicated roster used for seating generation. */
+  uniqueRoster: RosterStudent[]
+  conflicts: StudentClassConflict[]
+  /** Conflicts with no valid saved choice. */
+  unresolved: StudentClassConflict[]
+  duplicateCount: number
 }
 
 export interface ExamSession {
